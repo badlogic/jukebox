@@ -7,7 +7,7 @@ import { Jukebox, type Answer } from "./jukebox.ts";
 import { Limit } from "./limit.ts";
 import { adminPage, claimPage, guestPage, joinPage, refusedPage } from "./pages.ts";
 import { Spotify, SpotifyError } from "./spotify.ts";
-import { DEVICE_LINK_TTL, newToken, type Admin, type Guest, type Store } from "./store.ts";
+import { DEVICE_LINK_TTL, hash, newToken, type Admin, type Guest, type Store } from "./store.ts";
 import type { PlayerReport, SearchHit } from "./types.ts";
 
 const GUEST_COOKIE = "__Host-guest";
@@ -116,6 +116,8 @@ export function createApp(options: AppOptions): App {
 		"guest.js": { type: "text/javascript", body: script("guest") },
 		"admin.js": { type: "text/javascript", body: script("admin") },
 	};
+	/** Changes when the pages do; a page that doesn't play loads itself again then. */
+	const version = hash(JSON.stringify(assets) + guestPage + adminPage("")).slice(0, 12);
 	const sdkUrl = fake?.sdkUrl ?? SDK_URL;
 
 	// Only wrong tokens count. A whole party shares one address, so the right guest code always gets in, however many
@@ -170,7 +172,7 @@ export function createApp(options: AppOptions): App {
 		const others = [...streams].filter((other) => id(other) === id(stream));
 		if (others.length >= 6) others[0]!.response.end();
 		response.writeHead(200, { "Content-Type": "text/event-stream", "X-Accel-Buffering": "no" });
-		response.write("retry: 2000\n\n");
+		response.write(`retry: 2000\nevent: version\ndata: ${version}\n\n`);
 		streams.add(stream);
 		if (tab) jukebox.tabOpened(tab);
 		response.on("close", () => {

@@ -5,7 +5,6 @@ import { SpotifyError, type Spotify } from "./spotify.ts";
 import type { AdminState, GuestState, NowView, PlayerReport, Track } from "./types.ts";
 
 const MAX_WAITING = 3;
-const REPLAY_AFTER = 2 * 60 * 60 * 1000;
 /**
  * How long the player page may be out of reach (bad Wi-Fi) before it has to be clicked again. Closing or reloading
  * the page gives the role back at once, and "Play here" on another device takes it at any time.
@@ -112,10 +111,6 @@ export class Jukebox {
 			}));
 	}
 
-	private played(): string[] {
-		return this.store.rows("SELECT track_id FROM plays WHERE ended > ?", this.now() - REPLAY_AFTER).map((row) => String(row.track_id));
-	}
-
 	add(guest: Guest, track: Track): Answer {
 		if (this.current?.track.id === track.id) return { ok: false, message: "That song is playing right now" };
 		const queued = this.store.row("SELECT id FROM queue WHERE track_id = ?", track.id);
@@ -124,7 +119,6 @@ export class Jukebox {
 			if (fresh) this.changed();
 			return { ok: true, message: fresh ? "Already queued, so that counts as your vote" : "You already voted for that song" };
 		}
-		if (this.played().includes(track.id)) return { ok: false, message: "That song just played. Pick another one." };
 		const waiting = Number(this.store.row("SELECT count(*) AS n FROM queue WHERE guest_id = ?", guest.id)!.n);
 		if (!guest.admin && waiting >= MAX_WAITING) return { ok: false, message: "You have three songs waiting. Let one play first." };
 		this.store.transaction(() => {
@@ -181,7 +175,6 @@ export class Jukebox {
 
 	private next(): void {
 		const top = this.queue()[0];
-		const before = this.current;
 		const after: Current | null = top
 			? {
 					playId: newToken(9),
@@ -201,10 +194,6 @@ export class Jukebox {
 			: null;
 		// One step on disk, so a crash can neither lose the next song nor play it twice.
 		this.store.transaction(() => {
-			if (before) {
-				this.store.run("DELETE FROM plays WHERE ended < ?", this.now() - REPLAY_AFTER);
-				this.store.run("INSERT INTO plays VALUES (?, ?) ON CONFLICT (track_id) DO UPDATE SET ended = excluded.ended", before.track.id, this.now());
-			}
 			if (top) this.store.run("DELETE FROM queue WHERE id = ?", top.id);
 			this.store.set("current", after);
 		});
@@ -462,7 +451,6 @@ export class Jukebox {
 	guestStates(): (guest: Guest) => GuestState {
 		const queue = this.queue();
 		const now = this.nowView();
-		const played = this.played();
 		const votes = this.votes();
 		// While a song is only just starting it isn't "Paused" to a guest.
 		const shown = now && this.current && { ...now, paused: this.current.paused || !this.player };
@@ -478,7 +466,7 @@ export class Jukebox {
 				mine: votes.get(guest.id)?.has(id) ?? false,
 				yours: guestId === guest.id,
 			})),
-			played,
+			played: [],
 			asked: guest.asked,
 		});
 	}
@@ -501,7 +489,7 @@ export class Jukebox {
 				mine: mine?.has(id) ?? false,
 				pickedBy: name,
 			})),
-			played: this.played(),
+			played: [],
 			asked: voter?.asked ?? false,
 			player: this.player?.tab ?? null,
 			code: this.store.guestCode().number,

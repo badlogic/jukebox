@@ -231,8 +231,6 @@ test("an admin searches, adds without the limit of three, and votes once per dev
 	assert.equal(votes(), 2);
 	await ask("/api/admin/vote", { cookie: phone, body: { id, on: false } });
 	assert.equal(votes(), 1);
-	app.store.run("INSERT INTO plays VALUES (?, ?)", trackId(9), clock);
-	assert.equal(await add(boss, 9), 409, "the two hours count for admins too");
 });
 
 test("an admin page makes links for more devices: once, 15 minutes, not too many", async () => {

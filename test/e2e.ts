@@ -192,7 +192,7 @@ try {
 	await admin.waitForSelector("button:disabled:has-text('Voted')");
 	await admin.fill("#q", "queen");
 	await admin.waitForSelector("button:disabled:has-text('Playing')");
-	await admin.waitForSelector("button:disabled:has-text('Played')");
+	await admin.waitForSelector(`[data-add="${trackId(0)}"]:has-text("Add")`); // It played before and may again.
 	assert.equal(await admin.textContent("#head"), "Results");
 	await admin.screenshot({ path: "shots/admin-search.png" });
 	await admin.fill("#q", "michael");

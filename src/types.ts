@@ -38,7 +38,7 @@ export interface GuestQueueItem {
 export interface GuestState {
 	now: NowView | null;
 	queue: GuestQueueItem[];
-	/** Tracks that played in the last two hours. */
+	/** Always empty: only pages from before the two-hour rule went away still read it. */
 	played: string[];
 	/** Whether this guest was already asked for a name. */
 	asked: boolean;
@@ -59,6 +59,7 @@ export interface AdminState {
 	step: "client-id" | "login" | "play" | "party";
 	now: (NowView & { pickedBy: string | null; command: number; wantPaused: boolean }) | null;
 	queue: AdminQueueItem[];
+	/** Always empty, like the guests' one. */
 	played: string[];
 	asked: boolean;
 	/** The tab that is the player, or null. */

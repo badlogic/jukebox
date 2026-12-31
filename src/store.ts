@@ -70,7 +70,7 @@ export class Store {
 				guest_id INTEGER NOT NULL REFERENCES guests(id),
 				PRIMARY KEY (queue_id, guest_id)
 			) STRICT;
-			CREATE TABLE IF NOT EXISTS plays (track_id TEXT PRIMARY KEY, ended INTEGER NOT NULL) STRICT;
+			DROP TABLE IF EXISTS plays;
 			CREATE TABLE IF NOT EXISTS oauth (
 				state TEXT PRIMARY KEY, verifier TEXT NOT NULL, admin_id INTEGER NOT NULL, expires INTEGER NOT NULL
 			) STRICT;

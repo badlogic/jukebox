@@ -34,6 +34,6 @@ function draw(): void {
 listen<GuestState>("/api/events", (next) => {
 	state = next;
 	draw();
-});
+}, search.active);
 if (location.hash) history.replaceState(null, "", "/");
 window.addEventListener("offline", () => say("No connection. It comes back by itself."));

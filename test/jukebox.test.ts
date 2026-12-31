@@ -90,17 +90,24 @@ test("at most three waiting songs per guest, votes aside", async () => {
 	assert.equal(box.add(anna, track("e")).ok, true);
 });
 
-test("a song can't come back for two hours", async () => {
+test("a song can come back once it no longer plays, with fresh votes", async () => {
 	box.add(anna, track("a"));
 	await ready();
 	assert.equal(box.add(tom, track("a")).ok, false, "while it plays");
 	box.add(tom, track("b"));
 	box.skip(box.adminState().now!.playId);
-	assert.equal(box.add(tom, track("a")).ok, false);
-	clock += 2 * 60 * 60 * 1000 - 1;
-	assert.equal(box.add(tom, track("a")).ok, false);
-	clock += 1;
-	assert.equal(box.add(tom, track("a")).ok, true);
+	await box.idle();
+	assert.equal(box.add(tom, track("a")).ok, true, "right after a skip");
+	assert.equal(queue(), "A:1");
+	assert.equal(box.guestStates()(anna).queue[0]!.mine, false, "Anna's old vote is gone");
+	assert.equal(box.add(anna, track("a")).ok, true);
+	assert.equal(queue(), "A:2", "waiting, so a vote");
+	report();
+	report({ paused: true, positionMs: 0, past: true });
+	await box.idle();
+	assert.equal(playing(), "A");
+	report({ paused: true, positionMs: 0, past: true });
+	assert.equal(playing(), "A", "its first run's end isn't its second's");
 });
 
 test("the end moves on once, whoever reports it and however often", async () => {

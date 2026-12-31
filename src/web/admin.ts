@@ -383,6 +383,6 @@ listen<AdminState>(`/api/admin/events?tab=${tab}`, (next) => {
 	draw();
 	if (next.problem && next.step === "party") say(next.problem, true);
 	else if (before?.problem && !next.problem) $("toast").classList.remove("on");
-});
+}, () => isPlayer() || connecting !== 0 || search.active());
 if (location.hash === "#login-failed") say("The Spotify login didn't work. Try again.");
 if (location.hash) history.replaceState(null, "", "/admin");

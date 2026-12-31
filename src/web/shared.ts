@@ -90,8 +90,11 @@ export async function act(path: string, body: unknown): Promise<boolean> {
 /**
  * Live updates. The browser reconnects by itself after a short drop, but gives up when the server answers with an
  * error (a restart) and doesn't notice a line that went dead (a phone that slept), so this does both.
+ * `busy` says when a new version of the page has to wait: while it plays, or someone is typing.
  */
-export function listen<T>(path: string, onState: (state: T) => void): void {
+export function listen<T>(path: string, onState: (state: T) => void, busy: () => boolean): void {
+	let version = "";
+	let outdated = false;
 	let source: EventSource;
 	let heard = 0;
 	let retry = 0;
@@ -106,6 +109,10 @@ export function listen<T>(path: string, onState: (state: T) => void): void {
 			retry = 0;
 			onState(JSON.parse(event.data as string) as T);
 		};
+		source.addEventListener("version", (event) => {
+			version ||= event.data as string;
+			outdated = version !== event.data;
+		});
 		source.addEventListener("ping", () => {
 			heard = Date.now();
 		});
@@ -124,7 +131,10 @@ export function listen<T>(path: string, onState: (state: T) => void): void {
 	const check = () => {
 		if (Date.now() - heard > 25_000) open();
 	};
-	setInterval(check, 5000);
+	setInterval(() => {
+		check();
+		if (outdated && !busy() && !document.querySelector("dialog[open]")) location.reload();
+	}, 5000);
 	document.addEventListener("visibilitychange", () => {
 		if (!document.hidden) check();
 	});

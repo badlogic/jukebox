@@ -6,7 +6,6 @@ import { $, act, call, CallError, cover, el, fill, info } from "./shared.ts";
 interface PartyState {
 	now: { trackId: string } | null;
 	queue: { id: number; trackId: string; mine: boolean }[];
-	played: string[];
 	asked: boolean;
 }
 
@@ -115,7 +114,7 @@ export function setupSearch(api: string, current: () => PartyState | null, draw:
 			const state = current()!;
 			const rows = hits.map((hit) => {
 				const queued = state.queue.find((song) => song.trackId === hit.id);
-				const label = state.now?.trackId === hit.id ? "Playing" : state.played.includes(hit.id) ? "Played" : queued?.mine ? "Voted" : queued ? "Vote" : "Add";
+				const label = state.now?.trackId === hit.id ? "Playing" : queued?.mine ? "Voted" : queued ? "Vote" : "Add";
 				return { ...hit, label };
 			});
 			fill(list, rows, (row) => `h${row.id}`, (row) => [
