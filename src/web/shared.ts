@@ -1,3 +1,4 @@
+import { drawing, numberOf } from "./drawing.ts";
 import { isLanguage, message, texts, translate, type Key, type Language, type Values } from "./text.ts";
 
 // What both pages use: building elements (text only ever goes in as text), lists that move, calls and live updates.
@@ -49,8 +50,22 @@ export function el(tag: string, attributes: Record<string, string | boolean> = {
 	return element;
 }
 
-export function cover(url: string): HTMLElement {
-	return el("div", { class: "cover" }, url !== "" && el("img", { src: url, alt: "", decoding: "async" }));
+/** Markup of our own making, never anything from outside. */
+export function svg(markup: string): Element {
+	return new DOMParser().parseFromString(markup.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" '), "image/svg+xml").documentElement;
+}
+
+/** A song's picture, or a drawing of our own where there is none. */
+export function cover(url: string, id: string): HTMLElement {
+	const box = el("div", { class: "cover" });
+	const draw = () => box.replaceChildren(svg(drawing(numberOf(id))));
+	if (url === "") draw();
+	else {
+		const image = el("img", { src: url, alt: "", decoding: "async" });
+		image.onerror = draw;
+		box.append(image);
+	}
+	return box;
 }
 
 export function info(title: string, line: string): HTMLElement {
@@ -68,21 +83,27 @@ export function say(message: string, stay = false): void {
 const drawn = new WeakMap<Element, string>();
 
 /** Draws a list again: rows that didn't change stay as they are, and rows that changed place slide there. */
-export function fill<T>(list: HTMLElement, items: T[], key: (item: T) => string, draw: (item: T) => Child[], empty: string): void {
+export function fill<T>(list: HTMLElement, items: T[], key: (item: T) => string, draw: (item: T) => Child[], after: HTMLElement | null): void {
 	const calm = matchMedia("(prefers-reduced-motion:reduce)").matches;
 	const active = document.activeElement;
 	const focus = active instanceof HTMLElement && list.contains(active) ? active.dataset.k : undefined;
 	const old = new Map<string, { row: HTMLElement; top: number }>();
 	for (const row of list.children) if (row instanceof HTMLElement && row.dataset.key) old.set(row.dataset.key, { row, top: row.offsetTop });
+	const changed: HTMLElement[] = [];
 	const rows = items.map((item) => {
 		const signature = language() + JSON.stringify(item);
 		const before = old.get(key(item))?.row;
 		if (before && drawn.get(before) === signature) return before;
 		const row = el("li", { class: "row", "data-key": key(item) }, ...draw(item));
 		drawn.set(row, signature);
+		const votes = (of: HTMLElement) => of.querySelector("[data-vote]")?.textContent;
+		if (before && votes(before) !== votes(row)) changed.push(row);
 		return row;
 	});
-	if (rows.length === 0) rows.push(el("li", { class: "empty" }, empty));
+	if (after) {
+		const last = list.lastElementChild;
+		rows.push(last instanceof HTMLElement && last.className === after.className && last.textContent === after.textContent ? last : after);
+	}
 	if (rows.length === list.children.length && rows.every((row, index) => row === list.children[index])) return;
 	list.replaceChildren(...rows);
 	for (const row of rows) {
@@ -90,6 +111,7 @@ export function fill<T>(list: HTMLElement, items: T[], key: (item: T) => string,
 		if (calm || top === undefined || top === row.offsetTop) continue;
 		row.animate([{ transform: `translateY(${top - row.offsetTop}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,.8,.2,1)" });
 	}
+	if (!calm) for (const row of changed) row.querySelector("[data-vote]")!.animate([{ transform: "none" }, { transform: "scale(1.14)" }, { transform: "none" }], { duration: 260, easing: "ease-out" });
 	if (focus) list.querySelector<HTMLElement>(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
 

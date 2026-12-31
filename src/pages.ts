@@ -1,4 +1,5 @@
 // The HTML around the pages. Everything that changes is drawn by the scripts in web/.
+import { mosaic } from "./web/drawing.ts";
 import { texts, translate, type Key, type Language } from "./web/text.ts";
 
 const escape = (text: string) => text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -26,14 +27,17 @@ const searchField = `<input id="q" type="search" data-hint="search" data-label="
 
 const languageSwitch = `<div class="lang" role="group" aria-label="Sprache, language"><button data-lang="de" lang="de" aria-label="Deutsch">DE</button><button data-lang="en" lang="en" aria-label="English">EN</button></div>`;
 
+const icon = (kind: string, path: string) => `<svg class="${kind}" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+
 export const guestPage = (language: Language) =>
 	page(
 		language,
 		"title",
 		"#14211b",
-		`<body class="guest"><main class="phone" id="phone"><div class="mini"><div id="mini"></div>${languageSwitch}</div>
+		`<body class="guest"><main class="phone" id="phone"><div class="mini" id="mini"></div><div class="bar"><i id="fillbar"></i></div>
 <div class="search">${searchField}</div>
-<div class="scroll"><div class="head" id="head"></div><ul class="list" id="pq"></ul></div>
+<div class="scroll"><div class="head" id="head"></div><ul class="list" id="pq"></ul>
+<footer>${languageSwitch}${mosaic(6, 1, 2)}</footer></div>
 <div class="toast" id="toast" role="status"></div>
 ${askName}
 </main></body>`,
@@ -44,12 +48,14 @@ export const adminPage = (language: Language, sdkUrl: string) =>
 	page(
 		language,
 		"title.admin",
-		"#14211b",
+		"#dfe5da",
 		`<body class="admin" data-sdk="${sdkUrl}">
-<main class="tv" id="tv"><div class="setup"><h1 id="st"></h1><p id="sp"></p><button class="go" id="go"></button><button class="quiet" data-where data-t="where"></button><button class="quiet" id="control" data-t="setup.control"></button>${languageSwitch}</div><div class="now" id="now"></div>
-<div class="lower"><div class="next"><div class="search"><h2 id="head"></h2>${searchField}</div><ul class="list" id="tvq"></ul></div>
-<div class="join"><button id="qr" data-label="qr.large"></button><div><p data-t="scan"></p><button id="code" class="quiet" data-t="code.new"></button><button id="device" class="quiet" data-t="device.add"></button>${languageSwitch}</div></div></div>
-<div class="ctl"><button id="pause"></button><button id="skip" data-t="skip"></button><div class="where"><span id="where"></span><button id="here" class="quiet"></button><button class="quiet" data-where data-t="where"></button></div></div></main>
+<main class="tv" id="tv"><div class="setup">${mosaic(3, 3)}<div class="words"><h1 id="st"></h1><p id="sp"></p><button class="go" id="go"></button><button class="quiet" data-where data-t="where"></button><button class="quiet" id="control" data-t="setup.control"></button>${languageSwitch}</div></div>
+<div class="now" id="now"></div>
+<div class="next"><div class="search"><h2 id="head"></h2>${searchField}</div><ul class="list" id="tvq"></ul></div>
+<div class="join"><button id="qr" data-label="qr.large"></button><p data-t="scan"></p></div>
+<div class="foot"><nav class="more" data-label="more"><span id="where"></span><button class="quiet" id="here" data-here data-t="here.instead"></button><button class="quiet" data-where data-t="where"></button><button id="device" class="quiet" data-t="device.add"></button><button id="code" class="quiet" data-t="code.new"></button>${languageSwitch}</nav>
+<div class="ctl"><button id="pause">${icon("bars", "M6 4h4v16H6zM14 4h4v16h-4z")}${icon("play", "M7 4l13 8-13 8z")}<span></span></button><button id="skip">${icon("jump", "M5 4l10 8-10 8zM16 4h3v16h-3z")}<span data-t="skip"></span></button><div class="silent"><span id="silent"></span><button class="quiet" data-here data-t="here"></button></div></div></div></main>
 <dialog class="big" id="big" data-label="qr.join"></dialog><div class="toast" id="toast" role="status"></div>
 ${askName}
 <dialog class="ask" id="devices" aria-labelledby="devices-title"><h2 id="devices-title" data-t="where.title"></h2><ul class="list" id="device-list"></ul><p id="device-hint" role="status"></p>
@@ -61,15 +67,19 @@ ${askName}
 
 // The pages below are all that someone without a cookie ever gets, so they carry their own few styles and scripts.
 
-const STYLE = `*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:28px;background:#14211b;color:#f7f0dc;font:17px/1.4 ui-rounded,"SF Pro Rounded",system-ui,sans-serif}
-main{display:flex;flex-direction:column;gap:14px;max-width:520px;width:100%}h1{font-size:clamp(28px,4vw,42px);line-height:1.1;letter-spacing:-.02em;margin:0;text-wrap:balance}p{margin:0;color:#c5d1c8}
-button{align-self:flex-start;margin-top:8px;background:#ffb238;color:#17231d;border:0;border-radius:12px;padding:14px 22px;font:inherit;font-weight:700;cursor:pointer}button:focus-visible{outline:3px solid #f7f0dc;outline-offset:2px}button:disabled{opacity:.6}`;
+const STYLE = `@font-face{font-family:Bricolage;src:url(/font/bricolage.woff2) format("woff2");font-weight:200 800;font-display:swap}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:flex;background:#dfe5da;color:#f7f0dc;font:18px/1.4 Bricolage,system-ui,sans-serif}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);width:min(1080px,calc(100vw - 64px));min-height:min(600px,calc(100vh - 64px));margin:auto;background:#14211b;border-radius:24px;overflow:hidden}
+.mosaic{display:block;width:100%;height:100%}.words{display:flex;flex-direction:column;justify-content:center;gap:16px;padding:48px}
+h1{font-size:clamp(36px,4.6vw,60px);line-height:1;letter-spacing:-.03em;font-weight:800;margin:0;text-wrap:balance}p{margin:0;color:#c9d4cb;font-size:19px}
+button{align-self:flex-start;min-height:56px;margin-top:10px;background:#ffb238;color:#17231d;border:0;border-radius:14px;padding:0 26px;font:inherit;font-weight:750;font-size:19px;cursor:pointer}button:focus-visible{outline:3px solid #f7f0dc;outline-offset:3px}button:disabled{opacity:.6}
+@media(max-width:760px){main{display:flex;flex-direction:column;width:100%;min-height:100vh;min-height:100dvh;border-radius:0}.mosaic{height:auto;aspect-ratio:1;max-height:min(50vh,calc(100vh - 380px))}.words{flex:1;justify-content:flex-start;gap:12px;padding:26px 20px}h1{font-size:min(40px,10vw)}p{font-size:18px}}`;
 
 function barePage(nonce: string, language: Language, title: Key, text: Key, extra = "", script = ""): string {
 	return `<!doctype html>
-<html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#14211b">
+<html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#dfe5da">
 <title>${plain(language, "title")}</title><style nonce="${nonce}">${STYLE}</style></head>
-<body><main><h1 id="h">${plain(language, title)}</h1><p id="p">${plain(language, text)}</p>${extra}</main>${script && `<script nonce="${nonce}">${script}</script>`}</body></html>
+<body><main>${mosaic(3, 3, title === "claim" ? 9 : 0)}<div class="words"><h1 id="h">${plain(language, title)}</h1><p id="p">${plain(language, text)}</p>${extra}</div></main>${script && `<script nonce="${nonce}">${script}</script>`}</body></html>
 `;
 }
 

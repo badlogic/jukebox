@@ -27,7 +27,7 @@ async function open(width: number, height: number, userAgent?: string, locale = 
 	return page;
 }
 const step = (text: string) => console.log(`ok  ${text}`);
-const titles = (page: Page, list: string) => page.locator(`${list} .row .n`).allTextContents();
+const titles = (page: Page, list: string) => page.locator(`${list} .row[data-key] .n`).allTextContents();
 async function until(what: string, check: () => Promise<boolean> | boolean, seconds = 10): Promise<void> {
 	for (let i = 0; i < seconds * 10; i++) {
 		if (await check()) return;
@@ -273,8 +273,8 @@ try {
 		await phone.screenshot({ path: "shots/phone-control.png" });
 		step("a phone can be a remote control before anything plays, and stays one");
 
-		await phone.click("#here:not(:disabled)");
-		await phone.waitForSelector("#here", { state: "hidden" });
+		await phone.click(".silent [data-here]:not(:disabled)");
+		await phone.waitForSelector(".silent", { state: "hidden" });
 		for (const index of [0, 1, 2]) {
 			await add(phone, ["dancing", "september", "brightside"][index]!, index);
 			if (index === 0) await phone.click("#ask-skip");
@@ -285,6 +285,7 @@ try {
 		music.jump(131_000); // 100 seconds in
 		await phone.waitForTimeout(4500);
 
+		await phone.evaluate(() => (globalThis as any).scrollTo(0, 9999));
 		await phone.click("#device");
 		await phone.waitForSelector("#add-device[open]");
 		const link = await phone.inputValue("#link");
@@ -324,10 +325,11 @@ try {
 		// Spotify's own app on the laptop instead of our page.
 		await laptop.close();
 		await phone.waitForSelector("text=No device is playing right now.");
-		await phone.click("#here:not(:disabled)");
+		await phone.click(".silent [data-here]:not(:disabled)");
 		await until("the phone's page plays", () => music.devices.size === 1 && music.playing?.index === 1);
 		await phone.waitForTimeout(4500);
-		await phone.click(".where [data-where]");
+		await phone.evaluate(() => (globalThis as any).scrollTo(0, 9999));
+		await phone.click(".more [data-where]");
 		await phone.waitForSelector("text=Open Spotify on the device you want");
 		assert.equal(await phone.locator("#device-list .row").count(), 1, "only the phone itself, and that once");
 		await phone.screenshot({ path: "shots/devices-none.png" });
@@ -361,16 +363,18 @@ try {
 		await phone.waitForSelector("text=Playing on Mario's Laptop.");
 		step("Spotify's app on the laptop plays, controlled from the phone, with no page of ours open");
 
-		await phone.click(".where [data-where]");
+		await phone.evaluate(() => (globalThis as any).scrollTo(0, 9999));
+		await phone.click(".more [data-where]");
 		await phone.click("#device-list button[data-device='']:not(:disabled)");
 		await until("back on the phone", () => music.devices.size === 1 && music.playing?.device === [...music.devices][0]);
 		assert.equal(music.playing!.index, 2);
 		await phone.waitForFunction(() => (globalThis as any).document.getElementById("where")!.textContent === "");
 		step("and back to the phone's page");
 
+		await phone.evaluate(() => (globalThis as any).scrollTo(0, 9999));
 		await phone.click("[data-lang=de] >> visible=true");
 		await phone.waitForSelector("text=Als Nächstes");
-		await phone.waitForSelector("text=Song überspringen");
+		await phone.waitForSelector("text=Überspringen");
 		assert.equal(await phone.title(), "Party-Jukebox, Player");
 		await phone.fill("#q", "rock me");
 		await phone.waitForSelector("button:disabled:has-text('Abgestimmt')");
@@ -379,9 +383,9 @@ try {
 		await phone.screenshot({ path: "shots/admin-de.png", fullPage: true });
 		const german = await open(360, 640, undefined, "de-AT");
 		await german.goto(second.origin);
-		await german.waitForSelector("text=Scann den QR-Code");
+		await german.waitForSelector("text=mach mit");
 		await german.goto(`${second.origin}/join#${second.store.guestCode().token}`);
-		await german.waitForSelector("text=Die meisten Stimmen zuerst");
+		await german.waitForSelector("text=Meiste Stimmen zuerst");
 		await german.fill("#q", "queen");
 		await german.waitForSelector(`[data-add="${trackId(7)}"]:has-text("Wünschen")`);
 		await german.screenshot({ path: "shots/guest-de-search.png" });

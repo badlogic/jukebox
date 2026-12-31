@@ -123,12 +123,17 @@ export function createApp(options: AppOptions): App {
 		"style.css": { type: "text/css", body: readFileSync(new URL("web/style.css", import.meta.url), "utf8") },
 		"shared.js": { type: "text/javascript", body: script("shared") },
 		"text.js": { type: "text/javascript", body: script("text") },
+		"drawing.js": { type: "text/javascript", body: script("drawing") },
+		"colour.js": { type: "text/javascript", body: script("colour") },
+		"tint.js": { type: "text/javascript", body: script("tint") },
 		"search.js": { type: "text/javascript", body: script("search") },
 		"guest.js": { type: "text/javascript", body: script("guest") },
 		"admin.js": { type: "text/javascript", body: script("admin") },
 	};
 	/** Changes when the pages do; a page that doesn't play loads itself again then. */
 	const version = hash(JSON.stringify(assets) + guestPage("en") + adminPage("en", "")).slice(0, 12);
+	const fonts: Record<string, Buffer> = {};
+	for (const name of ["bricolage.woff2", "bricolage-ext.woff2"]) fonts[name] = readFileSync(new URL(`web/fonts/${name}`, import.meta.url));
 	const sdkUrl = fake?.sdkUrl ?? SDK_URL;
 
 	// Only wrong tokens count. A whole party shares one address, so the right guest code always gets in, however many
@@ -142,9 +147,9 @@ export function createApp(options: AppOptions): App {
 	const searches = new Limit(40, MINUTE);
 	const allSearches = new Limit(240, MINUTE);
 
-	const guestCsp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://*.scdn.co https://*.spotifycdn.com; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+	const guestCsp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://*.scdn.co https://*.spotifycdn.com; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 	const adminCsp =
-		"default-src 'none'; script-src 'self' https://sdk.scdn.co; style-src 'self'; img-src 'self' https://*.scdn.co https://*.spotifycdn.com; connect-src 'self' https://*.spotify.com wss://*.spotify.com https://*.scdn.co; media-src https://*.scdn.co https://*.spotifycdn.com blob:; frame-src https://sdk.scdn.co; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+		"default-src 'none'; script-src 'self' https://sdk.scdn.co; style-src 'self'; font-src 'self'; img-src 'self' https://*.scdn.co https://*.spotifycdn.com; connect-src 'self' https://*.spotify.com wss://*.spotify.com https://*.scdn.co; media-src https://*.scdn.co https://*.spotifycdn.com blob:; frame-src https://sdk.scdn.co; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 	// Live updates: every open page has a stream; a change sends each the whole state again, if it differs.
 	const streams = new Set<Stream>();
@@ -216,7 +221,7 @@ export function createApp(options: AppOptions): App {
 
 	function bare(response: ServerResponse, status: number, page: (nonce: string, language: Language) => string): void {
 		const nonce = newToken(16);
-		response.setHeader("Content-Security-Policy", `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`);
+		response.setHeader("Content-Security-Policy", `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; font-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`);
 		html(response, status, page(nonce, languages.get(response) ?? "en"));
 	}
 
@@ -258,6 +263,14 @@ export function createApp(options: AppOptions): App {
 		const jar = cookies(request);
 		const from = address(request);
 
+		// The typeface is all that everybody gets: the "Scan the QR code to join" page uses it too.
+		const font = !post && path.startsWith("/font/") ? fonts[path.slice(6)] : undefined;
+		if (font) {
+			response.writeHead(200, { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=2592000" });
+			response.end(font);
+			return;
+		}
+
 		// For someone without a cookie: the two ways in.
 		if (!post && path === "/join") return bare(response, 200, joinPage);
 		if (!post && path === "/admin/claim") return bare(response, 200, claimPage);
@@ -288,7 +301,7 @@ export function createApp(options: AppOptions): App {
 		if (!guest) {
 			if (path === "/" && admin) return redirect(response, "/admin");
 			// The admin page shares the style sheet, the helpers and the search.
-			if (!(admin && ["/app/style.css", "/app/shared.js", "/app/search.js", "/app/text.js"].includes(path))) {
+			if (!(admin && path.startsWith("/app/") && path !== "/app/guest.js")) {
 				if (path.startsWith("/api/")) throw new HttpError(401, "error.join");
 				return bare(response, 403, refusedPage);
 			}

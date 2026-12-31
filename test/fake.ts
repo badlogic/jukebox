@@ -4,7 +4,22 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { hash } from "../src/store.ts";
 
 const SONGS: [string, string, number][] = [["Dancing Queen", "ABBA", 231], ["September", "Earth, Wind & Fire", 215], ["Mr. Brightside", "The Killers", 222], ["I Wanna Dance with Somebody", "Whitney Houston", 291], ["Hey Ya!", "OutKast", 235], ["Rock Me Amadeus", "Falco", 202], ["Billie Jean", "Michael Jackson", 294], ["Don't Stop Me Now", "Queen", 209], ["Superstition", "Stevie Wonder", 245], ["Crazy in Love", "Beyonc\u00e9", 236], ["Blue Monday", "New Order", 449], ["Take On Me", "a-ha", 225], ["Live Is Life", "Opus", 255], ["Get Lucky", "Daft Punk", 369], ["Africa", "Toto", 295], ["Valerie", "Mark Ronson, Amy Winehouse", 219], ["Under Pressure", "Queen, David Bowie", 248], ["Lady (Hear Me Tonight)", "Modjo", 307], ["Levels", "Avicii", 203], ["Shout", "The Isley Brothers", 267]];
-const COLORS = [["#d9583b", "#f7c873"], ["#23688a", "#f2e3bc"], ["#e0a526", "#8c2f39"], ["#3d7f5c", "#f3b5a0"], ["#80354f", "#f0a35e"], ["#c9d3b0", "#2f5d50"]];
+
+/** Record covers with light, grain and lettering, each quite different: photos, a white one, a black one, black and white. */
+function picture(index: number): string {
+	const looks = [[18, 85, 55], [265, 70, 40], [205, 80, 45], [335, 75, 55], [48, 95, 55], [0, 0, 96], [150, 60, 35], [0, 80, 40], [285, 55, 60], [30, 40, 75], [220, 90, 25], [0, 0, 8], [95, 60, 45], [42, 85, 40], [190, 65, 60], [350, 90, 70], [0, 0, 50], [170, 80, 30], [240, 85, 60], [12, 90, 45]];
+	const [hue, saturation, light] = looks[index]!;
+	const colour = (turn: number, lighter: number) => `hsl(${(hue! + turn) % 360} ${saturation}% ${Math.min(97, Math.max(4, light! + lighter))}%)`;
+	const ink = light! > 60 ? "#111" : "#fff";
+	const [title, artist] = SONGS[index]!;
+	const shapes = [
+		`<ellipse cx="150" cy="330" rx="150" ry="170" fill="${colour(25, -22)}"/><circle cx="150" cy="135" r="62" fill="${colour(40, 14)}"/>`,
+		`<path d="M0 300V190l70-60 60 50 80-100 90 110v110z" fill="${colour(330, -20)}"/><circle cx="225" cy="70" r="34" fill="${colour(60, 30)}"/>`,
+		`<path d="M-20 260L320 40v70L-20 330z" fill="${colour(180, 5)}"/><path d="M-20 200L320 -20v30L-20 230z" fill="${colour(120, 20)}"/>`,
+		`<g fill="none" stroke="${colour(60, 22)}" stroke-width="12"><circle cx="150" cy="160" r="40"/><circle cx="150" cy="160" r="75"/><circle cx="150" cy="160" r="110"/></g>`,
+	][index % 4]!;
+	return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 300 300"><defs><linearGradient id="g" x2=".7" y2="1"><stop stop-color="${colour(0, 12)}"/><stop offset="1" stop-color="${colour(45, -18)}"/></linearGradient><filter id="n"><feTurbulence baseFrequency=".8" numOctaves="3" seed="${index}"/><feColorMatrix values="0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .55 0"/></filter></defs><path fill="url(#g)" d="M0 0h300v300H0z"/>${shapes}<path filter="url(#n)" opacity=".28" d="M0 0h300v300H0z"/><text x="16" y="${index % 2 ? 44 : 282}" fill="${ink}" font-family="${index % 3 ? "sans-serif" : "serif"}" font-weight="900" font-size="${Math.min(34, 420 / artist.length)}">${artist.replace("&", "&amp;")}</text><text x="16" y="${index % 2 ? 64 : 24}" fill="${ink}" font-family="sans-serif" font-size="13">${title}</text></svg>`;
+}
 
 export const trackId = (index: number): string => `fakeTrack${String(index).padStart(13, "0")}`;
 
@@ -133,9 +148,8 @@ export class FakeSpotify {
 		}
 		if (path.startsWith("/cover/")) {
 			const index = Number.parseInt(path.slice(7), 10);
-			const [a, b] = COLORS[index % 6]!;
 			response.writeHead(200, { "Content-Type": "image/svg+xml" });
-			return void response.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="${a}" d="M0 0h100v100H0z"/><circle fill="${b}" r="45" cx="${((index * 37) % 70) - 20 + 45}" cy="${((index * 53) % 70) - 10 + 45}"/></svg>`);
+			return void response.end(picture(index));
 		}
 		if (path === "/authorize") {
 			const code = `code-${++this.count}`;

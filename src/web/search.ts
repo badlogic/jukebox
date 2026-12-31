@@ -119,12 +119,12 @@ export function setupSearch(api: string, current: () => PartyState | null, draw:
 				return { ...hit, can };
 			});
 			fill(list, rows, (row) => `h${row.id}`, (row) => [
-				cover(row.art),
+				cover(row.art, row.id),
 				info(row.title, row.artist),
 				row.can === "add" || row.can === "vote"
 					? el("button", { class: row.can === "vote" ? "add v" : "add", "data-k": `a${row.id}`, "data-add": row.id, "aria-label": t(`song.${row.can}.label`, { title: row.title }) }, t(`song.${row.can}`))
 					: el("button", { class: "add", disabled: true }, t(`song.${row.can}`)),
-			], trouble || (found === term() ? t("search.none") : t("search.waiting")));
+			], rows.length > 0 ? null : el("li", { class: "empty" }, trouble || (found === term() ? t("search.none") : t("search.waiting"))));
 		},
 	};
 }

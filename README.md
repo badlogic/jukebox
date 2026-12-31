@@ -48,6 +48,7 @@ npm ci
 npm run dev                     # on localhost with a fake Spotify and no sound; prints the links
 npm run check && npm test
 CHROMIUM=/path/to/chrome npm run e2e     # a party in a real browser: one player, two guests
+CHROMIUM=/path/to/chrome node test/shots.ts shots     # pictures of every page: both languages, phone to big screen
 ```
 
 - `src/jukebox.ts`: the queue, the votes and what plays. Every song played has its own id, and whatever ends it (the
@@ -58,7 +59,9 @@ CHROMIUM=/path/to/chrome npm run e2e     # a party in a real browser: one player
 - `src/spotify.ts`: login (PKCE), search and starting a song. `src/app.ts`: who may do what, and the live updates.
 - `src/store.ts`: SQLite. Cookies and links are stored as hashes. The guest code is the exception, because the admin
   page has to draw it again.
-- `src/web/`: the two pages and what they share. `src/web/text.ts`: every text, in both languages; a missing one doesn't
+- `src/web/`: the two pages and what they share. The panel takes its colour from the song's cover (`colour.ts`), dark
+  enough for the text; `drawing.ts` makes the covers for whatever has none. The typeface is Bricolage Grotesque, under the
+  SIL Open Font License (`fonts/LICENSE.txt`). `src/web/text.ts`: every text, in both languages; a missing one doesn't
   compile. `test/fake.ts`: the fake Spotify. It isn't in the image, and the real server has no switch
   for it.
 

@@ -15,7 +15,7 @@ test("pages and messages follow the browser's language, and the one chosen wins"
 	const app = await start();
 	try {
 		const ask = (headers: Record<string, string>) => fetch(`${app.origin}/`, { headers }).then((response) => response.text());
-		assert.match(await ask({ "Accept-Language": "de-AT,de;q=0.9,en;q=0.8" }), /<html lang="de">[^]*Scann den QR-Code/);
+		assert.match(await ask({ "Accept-Language": "de-AT,de;q=0.9,en;q=0.8" }), /<html lang="de">[^]*Scann den QR-\u2060Code/);
 		assert.match(await ask({ "Accept-Language": "en-GB,de;q=0.5" }), /<html lang="en">[^]*Scan the QR code/);
 		assert.match(await ask({ "Accept-Language": "fr" }), /<html lang="en">/);
 		assert.match(await ask({ "Accept-Language": "de", Cookie: "lang=en" }), /<html lang="en">/);

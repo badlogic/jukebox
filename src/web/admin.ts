@@ -1,6 +1,8 @@
 import type { AdminState, DeviceRow } from "../types.ts";
 import { setupSearch } from "./search.ts";
-import { $, act, call, CallError, cover, el, fill, info, listen, say, setupLanguage, t, votes } from "./shared.ts";
+import { $, act, call, CallError, cover, el, fill, info, listen, say, setupLanguage, svg, t, votes } from "./shared.ts";
+import { mosaic } from "./drawing.ts";
+import { tint } from "./tint.ts";
 
 // The parts of Spotify's Web Playback SDK used here.
 interface SdkTrack {
@@ -218,9 +220,9 @@ function progress(): void {
 	const bar = document.getElementById("fillbar");
 	if (!now || !bar) return;
 	const position = now.positionMs + (now.paused ? 0 : performance.now() - received);
-	bar.style.width = `${Math.min(100, (position / now.durationMs) * 100)}%`;
+	bar.style.transform = `scaleX(${Math.min(1, position / now.durationMs)})`;
 }
-setInterval(progress, 500);
+setInterval(progress, 1000);
 
 function drawSetup(step: AdminState["step"]): void {
 	const go = $<HTMLButtonElement>("go");
@@ -250,23 +252,26 @@ function draw(): void {
 	if ($("now").dataset.shown !== shown) {
 		$("now").dataset.shown = shown;
 		$("now").replaceChildren(
-			cover(now?.artBig ?? ""),
+			cover(now?.artBig ?? "", now?.trackId ?? ""),
 			now
-				? el("div", { class: "grow" }, el("div", { class: "t" }, now.title), el("div", { class: "ar" }, now.artist),
+				? el("div", { class: "grow" }, el("div", { class: `t${now.title.length > 48 ? " longer" : now.title.length > 22 ? " long" : ""}` }, now.title), el("div", { class: "ar" }, now.artist),
 						now.pickedBy !== null && el("div", { class: "by" }, t("pickedBy", { name: now.pickedBy })), el("div", { class: "bar" }, el("i", { id: "fillbar" })))
 				: el("div", { class: "grow" }, el("div", { class: "t" }, t("now.nothing")), el("div", { class: "ar" }, t("now.starts"))),
 		);
 	}
+	void tint(now?.art ?? "");
 	progress();
 	drawList(queue);
 	const pause = $<HTMLButtonElement>("pause");
-	pause.textContent = t(now?.wantPaused ? "play" : "pause");
+	pause.classList.toggle("paused", now?.wantPaused === true);
+	pause.lastElementChild!.textContent = t(now?.wantPaused ? "play" : "pause");
 	pause.disabled = !now || !state.player;
 	$<HTMLButtonElement>("skip").disabled = !now || !state.player;
-	$("where").textContent = state.playsOn !== null ? t("here.on", { name: state.playsOn }) : isPlayer() ? "" : t(state.player ? "here.other" : now ? "here.noneNow" : "here.noneYet");
-	$("here").hidden = isPlayer();
-	$("here").textContent = t(state.player ? "here.instead" : "here");
-	$<HTMLButtonElement>("here").disabled = !sdk || connecting !== 0;
+	$("where").textContent = state.playsOn !== null ? t("here.on", { name: state.playsOn }) : isPlayer() || !state.player ? "" : t("here.other");
+	$("silent").textContent = t(now ? "here.noneNow" : "here.noneYet");
+	$("silent").parentElement!.hidden = state.player !== null;
+	$("here").hidden = isPlayer() || !state.player;
+	for (const button of document.querySelectorAll<HTMLButtonElement>("[data-here]")) button.disabled = !sdk || connecting !== 0;
 	if (state.code !== code) {
 		code = state.code;
 		void drawCode();
@@ -275,33 +280,28 @@ function draw(): void {
 
 /** The queue, or while something is typed what was found, in the same place. */
 function drawList(queue: AdminState["queue"]): void {
-	if (searching !== search.active()) $("tvq").scrollTop = 0;
+	if (searching !== search.active()) {
+		$("tvq").scrollTop = 0;
+		window.scrollTo(0, 0); // On a phone the results take the whole page.
+	}
 	searching = search.active();
 	$("tv").classList.toggle("searching", searching);
 	$("head").textContent = t(searching ? "search.results" : "queue");
 	if (searching) return search.drawResults($("tvq"));
 	fill($("tvq"), queue, (song) => String(song.id), (song) => [
-		cover(song.art),
+		cover(song.art, song.trackId),
 		info(song.title, song.pickedBy === null ? song.artist : t("queue.pickedBy", { artist: song.artist, name: song.pickedBy })),
 		el("button", { class: "votes", "data-k": `v${song.id}`, "data-vote": String(song.id), "aria-pressed": String(song.mine), "aria-label": t("vote.label", { title: song.title, votes: votes(song.votes) }) },
-			el("span", { "aria-hidden": "true" }, "\u25b2"), ` ${votes(song.votes)}`),
+			el("i", { class: "up" }), el("span", {}, String(song.votes)), el("span", { class: "word" }, votes(song.votes).replace(/^\d+ /, ""))),
 		el("button", { class: "x", "data-k": `r${song.id}`, "data-remove": String(song.id), "aria-label": t("remove", { title: song.title }) }, "\u00d7"),
-	], t("queue.scan"));
+	], queue.length === 0
+		? el("li", { class: "empty" }, svg(mosaic(8, 1, 1)), el("p", {}, t("queue.scan")))
+		: queue.length < 4 ? el("li", { class: "row ask-next" }, cover("", "next"), el("button", { class: "grow", "data-find": true }, el("b", { class: "n" }, t("next.ask")), el("span", { class: "s" }, t("next.admin")))) : null);
 }
 
 async function drawCode(): Promise<void> {
 	const { size, d } = await call<{ size: number; d: string }>("/api/admin/qr");
-	const picture = () => {
-		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-		const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-		svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
-		svg.setAttribute("shape-rendering", "crispEdges");
-		svg.setAttribute("aria-hidden", "true");
-		path.setAttribute("d", d);
-		path.setAttribute("fill", "#14211b");
-		svg.append(path);
-		return svg;
-	};
+	const picture = () => svg(`<svg viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges" aria-hidden="true"><path fill="#14211b" d="${d}"/></svg>`);
 	$("qr").replaceChildren(picture());
 	$("big").replaceChildren(picture());
 }
@@ -397,6 +397,7 @@ document.addEventListener("click", (event) => {
 	const button = target.closest("button");
 	if (!button || !state) return;
 	if (button.dataset.remove) void act("/api/admin/remove", { id: Number(button.dataset.remove) });
+	else if (button.dataset.find !== undefined) $("q").focus();
 	else if (button.id === "pause") void act("/api/admin/pause", { paused: !state.now?.wantPaused });
 	else if (button.id === "skip" && state.now) void act("/api/admin/skip", { playId: state.now.playId });
 	else if (button.id === "qr") $<HTMLDialogElement>("big").showModal();
@@ -408,7 +409,7 @@ document.addEventListener("click", (event) => {
 	else if (button.id === "control") {
 		controlOnly.set(true);
 		draw();
-	} else if (button.id === "here") playHere();
+	} else if (button.dataset.here !== undefined) playHere();
 	else if (button.id === "go" && state.step === "play") playHere();
 	else if (button.id === "go" || button.id === "devices-login") void login();
 	else if (button.dataset.where !== undefined) {
