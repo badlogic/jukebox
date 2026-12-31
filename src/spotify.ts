@@ -32,6 +32,8 @@ interface ApiDevice {
 	is_restricted?: boolean;
 	name?: string;
 	type?: string;
+	volume_percent?: number | null;
+	supports_volume?: boolean;
 }
 
 /** What the account plays right now, wherever that is. */
@@ -72,7 +74,7 @@ const KINDS: Record<string, Device["kind"]> = { computer: "computer", smartphone
 
 function toDevice(device: ApiDevice | null | undefined): Device | null {
 	if (!device?.id) return null;
-	return { id: device.id, name: device.name || "Spotify", kind: KINDS[(device.type ?? "").toLowerCase()] ?? "other", usable: device.is_restricted !== true };
+	return { id: device.id, name: device.name || "Spotify", kind: KINDS[(device.type ?? "").toLowerCase()] ?? "other", usable: device.is_restricted !== true, volume: device.supports_volume === false ? null : (device.volume_percent ?? null) };
 }
 
 function toTrack(item: ApiTrack | null): Track | null {
@@ -303,6 +305,10 @@ export class Spotify {
 
 	async pause(deviceId: string): Promise<void> {
 		await this.request("player", "PUT", `/me/player/pause?${new URLSearchParams({ device_id: deviceId })}`);
+	}
+
+	async volume(deviceId: string, percent: number): Promise<void> {
+		await this.request("player", "PUT", `/me/player/volume?${new URLSearchParams({ volume_percent: String(percent), device_id: deviceId })}`);
 	}
 
 	async play(deviceId: string, uri: string, positionMs: number): Promise<void> {

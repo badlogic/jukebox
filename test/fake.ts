@@ -72,6 +72,7 @@ export class FakeSpotify {
 	refreshFails = "";
 	playing: { device: string; index: number; positionMs: number; at: number; paused: boolean; over: boolean } | null = null;
 	/** The players that are connected, and so could make sound. */
+	readonly volumes = new Map<string, number>();
 	readonly devices = new Set<string>();
 	/** Spotify's own apps and speakers, by id. */
 	readonly connect = new Map<string, { name: string; type: string; restricted: boolean }>();
@@ -209,7 +210,7 @@ export class FakeSpotify {
 		}
 		const about = (id: string) => {
 			const app = this.connect.get(id);
-			return { id, is_active: this.playing?.device === id, is_restricted: app?.restricted ?? false, name: app?.name ?? "Party jukebox", type: app?.type ?? "Computer" };
+			return { id, is_active: this.playing?.device === id, is_restricted: app?.restricted ?? false, name: app?.name ?? "Party jukebox", type: app?.type ?? "Computer", volume_percent: this.volumes.get(id) ?? 100, supports_volume: true };
 		};
 		if (path === "/v1/me/player/devices") return json(200, { devices: [...this.devices, ...this.connect.keys()].map(about) });
 		if (path === "/v1/me/player") {
@@ -220,6 +221,11 @@ export class FakeSpotify {
 				return void response.end();
 			}
 			return json(200, { device: about(this.playing.device), is_playing: !this.playing.paused, progress_ms: positionMs, item: song(this.playing.index) });
+		}
+		if (path === "/v1/me/player/volume") {
+			this.volumes.set(url.searchParams.get("device_id") ?? "", Number(url.searchParams.get("volume_percent")));
+			response.writeHead(204);
+			return void response.end();
 		}
 		if (path === "/v1/me/player/pause") {
 			const target = url.searchParams.get("device_id") ?? "";

@@ -103,6 +103,11 @@ export class Jukebox {
 	private misses = 0;
 	private pausedLooks = 0;
 	private quietUntil = 0;
+	private volume: number;
+	private volumeAt = 0;
+	/** The device that has our volume. */
+	private volumeOn = "";
+	private volumeCalls: Promise<unknown> = Promise.resolve();
 
 	constructor(options: JukeboxOptions) {
 		this.store = options.store;
@@ -112,6 +117,7 @@ export class Jukebox {
 		this.log = options.log ?? (() => {});
 		this.current = this.store.get<Current>("current") ?? null;
 		this.player = this.store.get<Player>("player") ?? null;
+		this.volume = this.store.get<number>("volume") ?? 100;
 		this.awaySince = this.now();
 		// After a longer outage the clock says nothing about the song; the player page will.
 		if (this.current && this.now() - this.current.at > 30_000) this.current.at = this.now();
@@ -191,6 +197,38 @@ export class Jukebox {
 		if (!paused && player && (player.tab === null || current.device !== player.deviceId)) this.start();
 		this.changed();
 		return { ok: true };
+	}
+
+	/** Louder or quieter, on whatever plays. Many at once: only the last one counts. */
+	async setVolume(percent: number): Promise<Answer> {
+		const { player } = this;
+		if (!player) return { ok: false, message: message("volume.failed") };
+		const before = this.volume;
+		this.keepVolume(Math.max(0, Math.min(100, Math.round(percent))));
+		this.volumeAt = this.now();
+		this.changed();
+		const wanted = this.volume;
+		const call = this.volumeCalls.then(async () => {
+			if (wanted === this.volume && player === this.player) await this.spotify.volume(player.deviceId, wanted);
+		});
+		this.volumeCalls = call.catch(() => {});
+		try {
+			await call;
+			this.volumeOn = player.deviceId;
+			return { ok: true };
+		} catch (error) {
+			this.log(`volume: ${String(error)}`);
+			if (wanted === this.volume) {
+				this.keepVolume(before);
+				this.changed();
+			}
+			return { ok: false, message: message("volume.failed") };
+		}
+	}
+
+	private keepVolume(percent: number): void {
+		this.volume = percent;
+		this.store.set("volume", percent);
 	}
 
 	// What plays
@@ -292,6 +330,8 @@ export class Jukebox {
 				this.problem = null;
 				this.log(`playing: ${current.track.title}`);
 				this.changed();
+				// Spotify's player in our page always begins at full volume.
+				if (player.tab !== null && this.volumeOn !== player.deviceId && this.volume < 100) void this.setVolume(this.volume);
 				return;
 			}
 			const known = error instanceof SpotifyError ? error : null;
@@ -383,6 +423,8 @@ export class Jukebox {
 	setDevice(admin: Admin, device: Device): void {
 		this.freeze();
 		this.player = { tab: null, adminId: admin.id, deviceId: device.id, name: device.name, kind: device.kind };
+		this.volumeOn = device.id;
+		if (device.volume !== null) this.keepVolume(device.volume);
 		this.problem = null;
 		if (this.current) {
 			this.current.paused = false;
@@ -484,6 +526,11 @@ export class Jukebox {
 			const seen = await this.spotify.playback();
 			if (stale()) return;
 			this.lookedAt = this.now();
+			const volume = seen?.device?.id === player.deviceId ? seen.device.volume : null;
+			if (volume !== null && volume !== this.volume && this.now() - this.volumeAt > 5000) {
+				this.keepVolume(volume);
+				this.changed();
+			}
 			const nothing = !seen || (seen.paused && !(current && seen.ids.includes(current.track.id)));
 			this.misses = nothing ? this.misses + 1 : 0;
 			if (!current) {
@@ -684,6 +731,7 @@ export class Jukebox {
 			asked: voter?.asked ?? false,
 			player: this.player && (this.player.tab ?? "connect"),
 			playsOn: (this.player?.tab === null && this.player.name) || null,
+			volume: this.volume,
 			code: this.store.guestCode().number,
 			problem: this.problem,
 		};

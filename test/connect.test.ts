@@ -8,8 +8,8 @@ import type { Device, Track } from "../src/types.ts";
 
 const LENGTH = 200_000;
 const track = (id: string): Track => ({ id, uri: `spotify:track:${id}`, title: id.toUpperCase(), artist: "", art: "", artBig: "", durationMs: LENGTH });
-const laptop: Device = { id: "L1", name: "Laptop", kind: "computer", usable: true };
-const speaker: Device = { id: "S1", name: "Kitchen", kind: "speaker", usable: true };
+const laptop: Device = { id: "L1", name: "Laptop", kind: "computer", usable: true, volume: null };
+const speaker: Device = { id: "S1", name: "Kitchen", kind: "speaker", usable: true, volume: null };
 const admin: Admin = { id: 1, label: "", created: 0, seen: 0 };
 
 let clock: number;

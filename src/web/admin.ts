@@ -267,6 +267,9 @@ function draw(): void {
 	pause.lastElementChild!.textContent = t(now?.wantPaused ? "play" : "pause");
 	pause.disabled = !now || !state.player;
 	$<HTMLButtonElement>("skip").disabled = !now || !state.player;
+	const volume = $<HTMLInputElement>("volume");
+	if (!sliding) volume.value = String(state.volume);
+	volume.disabled = !state.player;
 	$("where").textContent = state.playsOn !== null ? t("here.on", { name: state.playsOn }) : isPlayer() || !state.player ? "" : t("here.other");
 	$("silent").textContent = t(now ? "here.noneNow" : "here.noneYet");
 	$("silent").parentElement!.hidden = state.player !== null;
@@ -399,6 +402,18 @@ function newCode(): void {
 	reset();
 	void act("/api/admin/new-code", {}).then((done) => done && say(t("code.done")));
 }
+
+// One call when the slider is let go: every call counts against the same quota as the songs and searches.
+let sliding = false;
+$("volume").addEventListener("input", () => {
+	sliding = true;
+});
+$("volume").addEventListener("change", () => {
+	void act("/api/admin/volume", { volume: Number($<HTMLInputElement>("volume").value) }).finally(() => {
+		sliding = false;
+		draw();
+	});
+});
 
 document.addEventListener("click", (event) => {
 	const target = event.target as Element;

@@ -71,6 +71,8 @@ export interface AdminState {
 	player: string | null;
 	/** The name of the Spotify device that plays, when it isn't one of our pages. */
 	playsOn: string | null;
+	/** In percent. */
+	volume: number;
 	/** Changes when the guest code changes. */
 	code: number;
 	problem: Problem | null;
@@ -95,6 +97,8 @@ export interface Device {
 	kind: "computer" | "phone" | "tablet" | "speaker" | "tv" | "other";
 	/** False: Spotify takes no commands for it. */
 	usable: boolean;
+	/** In percent; null: unknown, or it can't be changed from here. */
+	volume: number | null;
 }
 
 export interface DeviceRow extends Device {

@@ -439,6 +439,9 @@ export function createApp(options: AppOptions): App {
 				});
 			case "/api/admin/pause":
 				return answer(response, jukebox.setPaused(body.paused === true));
+			case "/api/admin/volume":
+				if (!actions.take(`a${admin.id}`)) throw new HttpError(429, "error.fast");
+				return answer(response, await jukebox.setVolume(number(body.volume)));
 			case "/api/admin/skip":
 				return answer(response, jukebox.skip(text(body.playId, 40)));
 			case "/api/admin/remove":

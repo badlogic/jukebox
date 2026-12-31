@@ -280,3 +280,20 @@ test("guests see no names but learn which songs are theirs", () => {
 	assert.deepEqual(state.queue.map((song) => [song.yours, song.mine]), [[false, false], [true, true]]);
 	assert.equal(box.adminState().queue[1]!.pickedBy, null);
 });
+
+test("the volume goes to the device that plays, the last one wins, and a refusal puts it back", async () => {
+	const set: string[] = [];
+	let refuse = false;
+	Object.assign(spotify, { volume: async (device: string, percent: number) => {
+		if (refuse) throw new SpotifyError(403, "no");
+		set.push(`${device} ${percent}`);
+	} });
+	assert.equal((await box.setVolume(50)).ok, false);
+	await ready();
+	await Promise.all([box.setVolume(80), box.setVolume(30)]);
+	assert.equal(set.at(-1), "dev 30");
+	assert.equal(box.adminState().volume, 30);
+	refuse = true;
+	assert.equal((await box.setVolume(90)).ok, false);
+	assert.equal(box.adminState().volume, 30);
+});
