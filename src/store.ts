@@ -26,8 +26,6 @@ export interface Guest {
 	id: number;
 	name: string | null;
 	asked: boolean;
-	/** An admin device: no limit on waiting songs. */
-	admin?: boolean;
 }
 
 export interface Admin {
@@ -167,7 +165,7 @@ export class Store {
 			});
 			row = find()!;
 		}
-		return { id: Number(row.id), name: row.name === null ? null : String(row.name), asked: row.asked === 1, admin: true };
+		return { id: Number(row.id), name: row.name === null ? null : String(row.name), asked: row.asked === 1 };
 	}
 
 	nameGuest(id: number, name: string | null): void {

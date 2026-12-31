@@ -119,13 +119,14 @@ try {
 	await add(anna, "avicii", 18);
 	await toast(anna, "is in the queue");
 	await add(anna, "modjo", 17);
-	await toast(anna, "You have three songs waiting");
+	await toast(anna, "is in the queue");
 	await anna.fill("#q", "abba");
 	await anna.waitForSelector("button:disabled:has-text('Playing')");
 	await done(anna);
 	await admin.click('[aria-label="Remove Levels"]');
+	await admin.click('[aria-label="Remove Lady (Hear Me Tonight)"]');
 	await order("removed", ["Africa", "Don't Stop Me Now", "Rock Me Amadeus"], everywhere);
-	step("three songs per guest, and the admin removes one");
+	step("more than three songs per guest, and the admin removes some");
 
 	await admin.click("#pause");
 	await until("the player pauses", () => fake.playing!.paused);
@@ -381,6 +382,36 @@ try {
 		assert.equal(music.devices.size, 1, "changing the language doesn't touch the music");
 		await done(phone);
 		await phone.screenshot({ path: "shots/admin-de.png", fullPage: true });
+		// A long queue: nobody loses their place when others vote, and a phone still gets to the QR code.
+		const many = second.store.guest(second.store.join(second.store.guestCode().token, undefined)!.cookie)!;
+		const template = (await second.spotify.track(trackId(9)))!;
+		for (let i = 0; i < 35; i++) jukebox.add(many, { ...template, id: `long${i}`, title: `Song ${i}` });
+		const desk = await open(1440, 900);
+		await desk.goto(`${second.origin}/admin/claim#${second.store.newAdminLink()}`);
+		await desk.click("text=Use this device");
+		const reader = await open(411, 780);
+		await reader.goto(`${second.origin}/join#${second.store.guestCode().token}`);
+		const lists: [Page, string][] = [[desk, "#tvq"], [reader, ".scroll"]];
+		for (const [page, list] of lists) {
+			await page.waitForSelector("text=Song 34");
+			await page.locator(list).evaluate((element: any) => (element.scrollTop = 900));
+		}
+		const last = second.store.row("SELECT max(id) AS id FROM queue")!;
+		for (let i = 0; i < 3; i++) jukebox.vote(second.store.guest(second.store.join(second.store.guestCode().token, undefined)!.cookie)!, Number(last.id), true);
+		await until("the last song is first", async () => (await titles(desk, "#tvq"))[0] === "Song 34" && (await titles(reader, "#pq"))[0] === "Song 34");
+		for (const [page, list] of lists) assert.equal(await page.locator(list).evaluate((element: any) => element.scrollTop), 900, `${list} stays where it was`);
+		await desk.screenshot({ path: "shots/long-desk.png" });
+		await reader.screenshot({ path: "shots/long-guest.png" });
+		assert.equal(await phone.locator("#tvq [data-key]").count(), 8);
+		await phone.click("text=/Alle 3\\d Songs zeigen/");
+		assert.ok((await phone.locator("#tvq [data-key]").count()) >= 35);
+		await phone.click("text=Weniger zeigen");
+		assert.equal(await phone.locator("#tvq [data-key]").count(), 8);
+		await phone.locator(".fold").evaluate((element: any) => element.scrollIntoView({ block: "center" }));
+		await phone.screenshot({ path: "shots/long-phone.png" });
+		for (const { id } of second.store.rows("SELECT id FROM queue WHERE track_id LIKE 'long%'")) jukebox.remove(Number(id));
+		step("35 songs: scrolling keeps its place, and a phone admin sees eight and opens the rest");
+
 		const german = await open(360, 640, undefined, "de-AT");
 		await german.goto(second.origin);
 		await german.waitForSelector("text=mach mit");

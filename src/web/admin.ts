@@ -278,6 +278,12 @@ function draw(): void {
 	}
 }
 
+/** On a phone the QR code and the rest come after the queue, so a long one is folded until someone opens it. */
+const narrow = matchMedia("(max-width:760px)");
+const FOLDED = 8;
+let unfolded = false;
+narrow.addEventListener("change", draw);
+
 /** The queue, or while something is typed what was found, in the same place. */
 function drawList(queue: AdminState["queue"]): void {
 	if (searching !== search.active()) {
@@ -288,7 +294,9 @@ function drawList(queue: AdminState["queue"]): void {
 	$("tv").classList.toggle("searching", searching);
 	$("head").textContent = t(searching ? "search.results" : "queue");
 	if (searching) return search.drawResults($("tvq"));
-	fill($("tvq"), queue, (song) => String(song.id), (song) => [
+	const long = narrow.matches && queue.length > FOLDED + 2;
+	const shown = long && !unfolded ? queue.slice(0, FOLDED) : queue;
+	fill($("tvq"), shown, (song) => String(song.id), (song) => [
 		cover(song.art, song.trackId),
 		info(song.title, song.pickedBy === null ? song.artist : t("queue.pickedBy", { artist: song.artist, name: song.pickedBy })),
 		el("button", { class: "votes", "data-k": `v${song.id}`, "data-vote": String(song.id), "aria-pressed": String(song.mine), "aria-label": t("vote.label", { title: song.title, votes: votes(song.votes) }) },
@@ -296,7 +304,8 @@ function drawList(queue: AdminState["queue"]): void {
 		el("button", { class: "x", "data-k": `r${song.id}`, "data-remove": String(song.id), "aria-label": t("remove", { title: song.title }) }, "\u00d7"),
 	], queue.length === 0
 		? el("li", { class: "empty" }, svg(mosaic(8, 1, 1)), el("p", {}, t("queue.scan")))
-		: queue.length < 4 ? el("li", { class: "row ask-next" }, cover("", "next"), el("button", { class: "grow", "data-find": true }, el("b", { class: "n" }, t("next.ask")), el("span", { class: "s" }, t("next.admin")))) : null);
+		: queue.length < 4 ? el("li", { class: "row ask-next" }, cover("", "next"), el("button", { class: "grow", "data-find": true }, el("b", { class: "n" }, t("next.ask")), el("span", { class: "s" }, t("next.admin"))))
+			: long ? el("li", { class: "fold" }, el("button", { "data-fold": true, "aria-expanded": String(unfolded) }, unfolded ? t("queue.fewer") : t("queue.all", { count: queue.length }))) : null);
 }
 
 async function drawCode(): Promise<void> {
@@ -397,7 +406,11 @@ document.addEventListener("click", (event) => {
 	const button = target.closest("button");
 	if (!button || !state) return;
 	if (button.dataset.remove) void act("/api/admin/remove", { id: Number(button.dataset.remove) });
-	else if (button.dataset.find !== undefined) $("q").focus();
+	else if (button.dataset.fold !== undefined) {
+		unfolded = !unfolded;
+		draw();
+		if (!unfolded) $("tvq").parentElement!.scrollIntoView();
+	} else if (button.dataset.find !== undefined) $("q").focus();
 	else if (button.id === "pause") void act("/api/admin/pause", { paused: !state.now?.wantPaused });
 	else if (button.id === "skip" && state.now) void act("/api/admin/skip", { playId: state.now.playId });
 	else if (button.id === "qr") $<HTMLDialogElement>("big").showModal();

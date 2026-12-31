@@ -34,7 +34,7 @@ for (const language of languages.split(",")) {
 	};
 	const add = async (index: number, votes: number, long = false) => {
 		const track = (await spotify.track(trackId(index)))!;
-		jukebox.add({ ...someone(NAMES[index % NAMES.length]!), admin: true }, long ? { ...track, ...LONG } : track);
+		jukebox.add(someone(NAMES[index % NAMES.length]!), long ? { ...track, ...LONG } : track);
 		const row = store.row("SELECT id FROM queue WHERE track_id = ?", track.id);
 		for (let vote = 1; row && vote < votes; vote++) jukebox.vote(someone(null), Number(row.id), true);
 	};

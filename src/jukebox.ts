@@ -5,7 +5,6 @@ import { SpotifyError, type Playback, type Spotify } from "./spotify.ts";
 import { message, type Message } from "./web/text.ts";
 import type { AdminState, Device, GuestState, NowView, PlayerReport, Problem, Track } from "./types.ts";
 
-const MAX_WAITING = 3;
 /**
  * How long the player page may be out of reach (bad Wi-Fi) before it has to be clicked again. Closing or reloading
  * the page gives the role back at once, and "Play here" on another device takes it at any time.
@@ -144,8 +143,6 @@ export class Jukebox {
 			if (fresh) this.changed();
 			return { ok: true, message: message(fresh ? "add.vote" : "add.again") };
 		}
-		const waiting = Number(this.store.row("SELECT count(*) AS n FROM queue WHERE guest_id = ?", guest.id)!.n);
-		if (!guest.admin && waiting >= MAX_WAITING) return { ok: false, message: message("add.three") };
 		this.store.transaction(() => {
 			this.store.run("INSERT INTO queue (track_id, track, guest_id, added) VALUES (?, ?, ?, ?)", track.id, JSON.stringify(track), guest.id, this.now());
 			this.store.run("INSERT INTO votes SELECT id, ? FROM queue WHERE track_id = ?", guest.id, track.id);

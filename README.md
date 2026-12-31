@@ -37,7 +37,7 @@ The pages are in German and English: the browser's language, or the one chosen w
 **At the party:** open the site on the laptop, press "Play on this laptop", leave the tab open. "Add a device" makes a
 link, good for 15 minutes, for the next admin device; "Just control from here" uses one without its sound. "New code" under the QR
 code locks out everyone who came in with the old one. Other admin devices are remote controls, and can take over the
-sound with "Play here instead". Admins search, add and vote like guests, without the limit of three waiting songs. Click the QR code to show it large.
+sound with "Play here instead". Admins search, add and vote like guests. Click the QR code to show it large.
 
 ## Work on it
 

@@ -79,15 +79,10 @@ test("adding a queued song is a vote, once", () => {
 	assert.equal(box.adminState().queue[0]!.pickedBy, "Anna");
 });
 
-test("at most three waiting songs per guest, votes aside", async () => {
-	for (const id of ["a", "b", "c"]) assert.equal(box.add(anna, track(id)).ok, true);
-	assert.equal(box.add(anna, track("d")).ok, false);
-	assert.equal(box.add(tom, track("d")).ok, true);
-	assert.equal(box.add(anna, track("d")).ok, true, "a vote is still fine");
-	await ready(); // D has two votes and plays; Anna still has three waiting.
-	assert.equal(box.add(anna, track("e")).ok, false);
-	box.skip(box.adminState().now!.playId);
-	assert.equal(box.add(anna, track("e")).ok, true);
+test("a guest can queue as many songs as they like", () => {
+	for (let i = 0; i < 40; i++) assert.equal(box.add(anna, track(`s${i}`)).ok, true);
+	assert.equal(box.adminState().queue.length, 40);
+	assert.equal(box.guestStates()(anna).queue.every((song) => song.yours), true);
 });
 
 test("a song can come back once it no longer plays, with fresh votes", async () => {

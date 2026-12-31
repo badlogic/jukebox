@@ -54,6 +54,7 @@ input[type=search]::-webkit-search-cancel-button{display:none}
 .tv .empty{padding-top:4px}
 .votes{flex:none;display:flex;align-items:center;gap:6px;font-size:18px;font-variant-numeric:tabular-nums;font-weight:750;color:var(--amber);min-height:42px;padding:0 13px;border-radius:12px;white-space:nowrap}.votes:hover{background:#ffffff1a}
 .votes[aria-pressed=true]{background:var(--amber);color:var(--ink)}
+.fold button{width:100%;min-height:54px;margin-top:4px;border-radius:14px;background:#ffffff14;font-size:17px;font-weight:650}
 .x{flex:none;width:42px;height:42px;border-radius:12px;color:var(--faint);font-size:24px;line-height:1}.x:hover{background:#ffffff1a;color:#fff}
 .join{grid-area:join;width:clamp(170px,14.5vw,232px);text-align:center}
 #qr{display:block;width:100%;border-radius:18px}

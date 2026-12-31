@@ -208,7 +208,7 @@ async function login(cookie: string): Promise<void> {
 	await ask((await fetch(url, { redirect: "manual" })).headers.get("location")!.slice(app.origin.length), { cookie });
 }
 
-test("an admin searches, adds without the limit of three, and votes once per device", async () => {
+test("an admin searches, adds, and votes once per device", async () => {
 	const boss = await admin();
 	const phone = await admin();
 	const visitor = await guest();
@@ -218,8 +218,7 @@ test("an admin searches, adds without the limit of three, and votes once per dev
 	await ask("/api/admin/name", { cookie: boss, body: { name: "Mario" } });
 	const add = (cookie: string, index: number, api = "/api/admin") => status(`${api}/add`, { cookie, body: { track: trackId(index) } });
 	for (let i = 0; i < 5; i++) assert.equal(await add(boss, i), 200);
-	for (let i = 5; i < 8; i++) assert.equal(await add(visitor, i, "/api"), 200);
-	assert.equal(await add(visitor, 8, "/api"), 409, "the guests' limit stays");
+	for (let i = 5; i < 9; i++) assert.equal(await add(visitor, i, "/api"), 200);
 	const votes = () => app.jukebox.adminState().queue.find((song) => song.trackId === trackId(0))!.votes;
 	assert.equal(app.jukebox.adminState().queue[0]!.pickedBy, "Mario");
 	await add(boss, 0);
@@ -231,6 +230,26 @@ test("an admin searches, adds without the limit of three, and votes once per dev
 	assert.equal(votes(), 2);
 	await ask("/api/admin/vote", { cookie: phone, body: { id, on: false } });
 	assert.equal(votes(), 1);
+});
+
+test("a busy party behind one address never meets the limits; a flood does", async () => {
+	const boss = await admin();
+	await login(boss);
+	const party = await Promise.all(Array.from({ length: 12 }, guest));
+	// Two minutes in which everyone adds a song every six seconds, with two searches and a vote for each.
+	for (let round = 0; round < 20; round++) {
+		for (const cookie of party) {
+			assert.equal(await status("/api/add", { cookie, body: { track: trackId(round) } }), 200);
+			for (const query of ["queen", "abba"]) assert.equal(await status(`/api/search?q=${query}`, { cookie }), 200);
+			assert.notEqual(await status("/api/vote", { cookie, body: { id: 1, on: true } }), 429);
+		}
+		clock += 6000;
+	}
+	clock += 60_000;
+	let last = 0;
+	for (let i = 0; i < 121; i++) last = await status("/api/vote", { cookie: party[0]!, body: { id: 1, on: true } });
+	assert.equal(last, 429);
+	assert.notEqual(await status("/api/vote", { cookie: party[1]!, body: { id: 1, on: true } }), 429, "only for the one who floods");
 });
 
 test("an admin page makes links for more devices: once, 15 minutes, not too many", async () => {

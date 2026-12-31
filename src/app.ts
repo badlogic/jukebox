@@ -141,11 +141,12 @@ export function createApp(options: AppOptions): App {
 	const badClaims = new Limit(20, 10 * MINUTE);
 	const badJoins = new Limit(60, 10 * MINUTE);
 	const joins = new Limit(300, 10 * MINUTE);
-	const actions = new Limit(60, MINUTE);
+	// Per guest, never per address, and far above what a person does by hand.
+	const actions = new Limit(120, MINUTE);
 	const links = new Limit(10, 10 * MINUTE);
 	const deviceLists = new Limit(20, MINUTE);
-	const searches = new Limit(40, MINUTE);
-	const allSearches = new Limit(240, MINUTE);
+	const searches = new Limit(90, MINUTE);
+	const allSearches = new Limit(600, MINUTE);
 
 	const guestCsp = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https://*.scdn.co https://*.spotifycdn.com; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 	const adminCsp =
