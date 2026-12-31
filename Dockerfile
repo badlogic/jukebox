@@ -1,7 +1,8 @@
+# Only what rarely changes: Node, the dependencies and the supervisor. The app itself is mounted, so that an update
+# doesn't replace the container (see run.sh).
 FROM node:26.15.1-slim
-WORKDIR /app
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json supervise.sh /
 RUN npm ci --omit=dev --ignore-scripts
-COPY src ./src
+WORKDIR /app
 USER node
-CMD ["node", "--disable-warning=ExperimentalWarning", "src/main.ts"]
+CMD ["/supervise.sh"]

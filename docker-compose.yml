@@ -3,13 +3,12 @@ services:
   server:
     build: .
     restart: unless-stopped
-    init: true
     stop_grace_period: 5s
-    env_file: .env
     environment:
       NODE_ENV: production
       ORIGIN: https://jukebox.mariozechner.at
     volumes:
+      - .:/app:ro
       - ./data:/data
     read_only: true
     cap_drop: [ALL]
@@ -20,6 +19,9 @@ services:
     # caddy-docker-proxy reads these, gets the certificate and forwards to port 3000.
     labels:
       caddy: jukebox.mariozechner.at
+      # No HTTP/3 here: when Caddy 2.10 reloads (any site's container starting or stopping is enough), browsers with an
+      # open HTTP/3 connection hang until it times out. "clear" also makes them forget that they had it.
+      caddy.header: "Alt-Svc clear"
       caddy.reverse_proxy: "{{upstreams 3000}}"
     networks: [caddy-network]
 networks:

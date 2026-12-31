@@ -11,7 +11,8 @@ Live at https://jukebox.mariozechner.at. Without the QR code or an admin link th
 On the server (`./run.sh` alone lists everything):
 
 ```bash
-./run.sh deploy                 # build and start, or update; keeps settings, queue and logins
+./run.sh deploy                 # update the running app; keeps settings, queue, logins and the song
+./run.sh deploy-container       # the first time, and when the container itself changes
 ./run.sh set-client-id <id>     # the Spotify app's client ID, then restarts
 ./run.sh admin-link             # a link that makes one device an admin: works once, for 24 hours
 ./run.sh devices                # the admin devices
@@ -22,6 +23,9 @@ On the server (`./run.sh` alone lists everything):
 The settings (`.env`, see `.env.example`) and the database (`data/`) live in the deployed folder,
 `~/jukebox.mariozechner.at` or `DEPLOY_DIR`, never in git. It expects Docker with
 [caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy) on a network named `caddy-network`.
+
+`deploy` swaps the app inside the running container. A new container would make the shared Caddy reload, and with Caddy
+2.10 that leaves browsers with an open HTTP/3 connection hanging; that is also why this site turns HTTP/3 off.
 
 **Spotify app** (https://developer.spotify.com/dashboard): Web API and Web Playback SDK, redirect URI
 `https://jukebox.mariozechner.at/spotify/callback`. No client secret is needed. The account needs Premium. A login lasts

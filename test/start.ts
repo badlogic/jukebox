@@ -14,7 +14,7 @@ export interface Running extends App {
 }
 
 /** The whole server on localhost with the fake Spotify. */
-export async function start(options: { file?: string; port?: number; fake?: FakeSpotify; clientId?: string; now?: () => number; log?: (text: string) => void } = {}): Promise<Running> {
+export async function start(options: { origin?: string; file?: string; port?: number; fake?: FakeSpotify; clientId?: string; now?: () => number; log?: (text: string) => void } = {}): Promise<Running> {
 	const fake = options.fake ?? new FakeSpotify();
 	const store = new Store(options.file ?? ":memory:", options.now);
 	// The address has to be known before the server is made, so take a free port first.
@@ -26,8 +26,9 @@ export async function start(options: { file?: string; port?: number; fake?: Fake
 			});
 		});
 	}));
-	const origin = `http://localhost:${port}`;
-	const spotify = new Spotify({ clientId: options.clientId ?? "0".repeat(32), redirectUri: `${origin}/spotify/callback`, store, now: options.now, apiUrl: `${origin}/fake/v1`, accountsUrl: `${origin}/fake` });
+	const direct = `http://localhost:${port}`;
+	const origin = options.origin ?? direct;
+	const spotify = new Spotify({ clientId: options.clientId ?? "0".repeat(32), redirectUri: `${origin}/spotify/callback`, store, now: options.now, apiUrl: `${direct}/fake/v1`, accountsUrl: `${direct}/fake` });
 	const app = createApp({ origin, store, spotify, retryDelay: 20, log: options.log, fake });
 	await new Promise<void>((resolve) => app.server.listen(port, "127.0.0.1", resolve));
 	return {
