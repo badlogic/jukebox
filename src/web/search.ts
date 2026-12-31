@@ -1,6 +1,6 @@
 // Finding songs, adding them and voting: the same on the guest page and the admin page.
 import type { SearchHit } from "../types.ts";
-import { $, act, call, CallError, cover, el, fill, info } from "./shared.ts";
+import { $, act, call, CallError, cover, el, fill, info, t } from "./shared.ts";
 
 /** The part of either page's state that this needs. */
 interface PartyState {
@@ -38,7 +38,7 @@ export function setupSearch(api: string, current: () => PartyState | null, draw:
 		} catch (error) {
 			if (mine.signal.aborted) return;
 			hits = [];
-			trouble = error instanceof CallError ? error.message : "Something went wrong. Try again.";
+			trouble = error instanceof CallError ? error.message : t("error");
 		}
 		found = text;
 		draw();
@@ -52,7 +52,7 @@ export function setupSearch(api: string, current: () => PartyState | null, draw:
 			request?.abort();
 			hits = [];
 			found = "";
-		} else if (text.length < 2) trouble = "Keep typing";
+		} else if (text.length < 2) trouble = t("search.short");
 		else if (text !== found) timer = window.setTimeout(() => void search(text), 400);
 		draw();
 	});
@@ -114,16 +114,17 @@ export function setupSearch(api: string, current: () => PartyState | null, draw:
 			const state = current()!;
 			const rows = hits.map((hit) => {
 				const queued = state.queue.find((song) => song.trackId === hit.id);
-				const label = state.now?.trackId === hit.id ? "Playing" : queued?.mine ? "Voted" : queued ? "Vote" : "Add";
-				return { ...hit, label };
+				const can: "playing" | "voted" | "vote" | "add" =
+					state.now?.trackId === hit.id ? "playing" : queued?.mine ? "voted" : queued ? "vote" : "add";
+				return { ...hit, can };
 			});
 			fill(list, rows, (row) => `h${row.id}`, (row) => [
 				cover(row.art),
 				info(row.title, row.artist),
-				row.label === "Add" || row.label === "Vote"
-					? el("button", { class: row.label === "Vote" ? "add v" : "add", "data-k": `a${row.id}`, "data-add": row.id, "aria-label": `${row.label === "Vote" ? "Vote for" : "Add"} ${row.title}` }, row.label)
-					: el("button", { class: "add", disabled: true }, row.label),
-			], trouble || (found === term() ? "No match. Try the title and the artist." : "Searching"));
+				row.can === "add" || row.can === "vote"
+					? el("button", { class: row.can === "vote" ? "add v" : "add", "data-k": `a${row.id}`, "data-add": row.id, "aria-label": t(`song.${row.can}.label`, { title: row.title }) }, t(`song.${row.can}`))
+					: el("button", { class: "add", disabled: true }, t(`song.${row.can}`)),
+			], trouble || (found === term() ? t("search.none") : t("search.waiting")));
 		},
 	};
 }

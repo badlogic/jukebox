@@ -1,6 +1,6 @@
-import type { AdminState } from "../types.ts";
+import type { AdminState, DeviceRow } from "../types.ts";
 import { setupSearch } from "./search.ts";
-import { $, act, call, CallError, cover, el, fill, info, listen, say } from "./shared.ts";
+import { $, act, call, CallError, cover, el, fill, info, listen, say, setupLanguage, t, votes } from "./shared.ts";
 
 // The parts of Spotify's Web Playback SDK used here.
 interface SdkTrack {
@@ -68,7 +68,7 @@ function loadSdk(): void {
 	script.onerror = () => {
 		sdkAsked = false;
 		script.remove();
-		say("Spotify's player didn't load. Trying again.");
+		say(t("sdk.load"));
 		setTimeout(loadSdk, 5000);
 	};
 	document.head.append(script);
@@ -99,14 +99,14 @@ function makePlayer(): SdkPlayer {
 	}));
 	player.addListener("player_state_changed", mine(reportSoon));
 	player.addListener("autoplay_failed", mine(() => stop(true)));
-	const fail = (text: string) => mine(({ message }) => {
+	const fail = (key: "sdk.browser" | "sdk.login" | "problem.premium") => mine(({ message }) => {
 		console.warn(message);
 		stop(false);
-		say(text);
+		say(t(key));
 	});
-	player.addListener("initialization_error", fail("This browser can't play Spotify. Try Chrome, Edge, Firefox or Safari."));
-	player.addListener("authentication_error", fail("Spotify didn't accept the login. Press the button to try again."));
-	player.addListener("account_error", fail("This needs a Spotify Premium account"));
+	player.addListener("initialization_error", fail("sdk.browser"));
+	player.addListener("authentication_error", fail("sdk.login"));
+	player.addListener("account_error", fail("problem.premium"));
 	return player;
 }
 
@@ -137,7 +137,7 @@ function playHere(): void {
 	connecting = window.setTimeout(() => {
 		if (isPlayer()) return;
 		stop(false);
-		say("Spotify didn't answer. Press the button to try again.");
+		say(t("sdk.timeout"));
 	}, 20_000);
 	draw();
 }
@@ -227,16 +227,14 @@ function drawSetup(step: AdminState["step"]): void {
 	go.hidden = step === "client-id";
 	$("control").hidden = step !== "play";
 	if (step === "play") {
-		$("st").textContent = "Play the music here?";
-		$("sp").textContent = state!.problem ?? (device === "laptop"
-			? "Songs will come out of this laptop. Plug in the speakers, keep this tab open and keep the laptop awake."
-			: `Songs will come out of this ${device}. Connect it to the speakers, keep this page open and the screen on.`);
-		go.textContent = connecting ? "Starting" : `Play on this ${device}`;
+		$("st").textContent = t("setup.play");
+		$("sp").textContent = t(state!.problem ?? `setup.play.${device}`);
+		go.textContent = t(connecting ? "setup.starting" : `setup.button.${device}`);
 		go.disabled = connecting !== 0 || !sdk;
 	} else {
-		$("st").textContent = "Start the jukebox";
-		$("sp").textContent = step === "login" ? "Log in with your Spotify Premium account. Guests never need one." : "The Spotify client ID is missing. Set it on the server, then reload this page.";
-		go.textContent = "Log in with Spotify";
+		$("st").textContent = t("setup.login");
+		$("sp").textContent = t(step === "login" ? "setup.login.text" : "setup.noId.text");
+		go.textContent = t("setup.login.button");
 		go.disabled = false;
 	}
 }
@@ -248,26 +246,26 @@ function draw(): void {
 	const setup = step === "play" ? !(controlOnly.get() || remote) || connecting !== 0 : step !== "party";
 	$("tv").classList.toggle("setting", setup);
 	if (setup) drawSetup(step);
-	const shown = now ? now.playId : "nothing";
+	const shown = document.documentElement.lang + (now ? now.playId : "nothing");
 	if ($("now").dataset.shown !== shown) {
 		$("now").dataset.shown = shown;
 		$("now").replaceChildren(
 			cover(now?.artBig ?? ""),
 			now
 				? el("div", { class: "grow" }, el("div", { class: "t" }, now.title), el("div", { class: "ar" }, now.artist),
-						now.pickedBy !== null && el("div", { class: "by" }, `Picked by ${now.pickedBy}`), el("div", { class: "bar" }, el("i", { id: "fillbar" })))
-				: el("div", { class: "grow" }, el("div", { class: "t" }, "Nothing playing yet"), el("div", { class: "ar" }, "The first song starts by itself.")),
+						now.pickedBy !== null && el("div", { class: "by" }, t("pickedBy", { name: now.pickedBy })), el("div", { class: "bar" }, el("i", { id: "fillbar" })))
+				: el("div", { class: "grow" }, el("div", { class: "t" }, t("now.nothing")), el("div", { class: "ar" }, t("now.starts"))),
 		);
 	}
 	progress();
 	drawList(queue);
 	const pause = $<HTMLButtonElement>("pause");
-	pause.textContent = now?.wantPaused ? "Play" : "Pause";
+	pause.textContent = t(now?.wantPaused ? "play" : "pause");
 	pause.disabled = !now || !state.player;
 	$<HTMLButtonElement>("skip").disabled = !now || !state.player;
-	$("where").textContent = state.player ? "" : now ? "No device is playing right now." : "No device is playing yet.";
+	$("where").textContent = state.playsOn !== null ? t("here.on", { name: state.playsOn }) : isPlayer() ? "" : t(state.player ? "here.other" : now ? "here.noneNow" : "here.noneYet");
 	$("here").hidden = isPlayer();
-	$("here").textContent = state.player ? "Play here instead" : "Play here";
+	$("here").textContent = t(state.player ? "here.instead" : "here");
 	$<HTMLButtonElement>("here").disabled = !sdk || connecting !== 0;
 	if (state.code !== code) {
 		code = state.code;
@@ -280,15 +278,15 @@ function drawList(queue: AdminState["queue"]): void {
 	if (searching !== search.active()) $("tvq").scrollTop = 0;
 	searching = search.active();
 	$("tv").classList.toggle("searching", searching);
-	$("head").textContent = searching ? "Results" : "Up next";
+	$("head").textContent = t(searching ? "search.results" : "queue");
 	if (searching) return search.drawResults($("tvq"));
 	fill($("tvq"), queue, (song) => String(song.id), (song) => [
 		cover(song.art),
-		info(song.title, song.artist + (song.pickedBy === null ? "" : `, picked by ${song.pickedBy}`)),
-		el("button", { class: "votes", "data-k": `v${song.id}`, "data-vote": String(song.id), "aria-pressed": String(song.mine), "aria-label": `Vote for ${song.title}, ${song.votes} votes` },
-			el("span", { "aria-hidden": "true" }, "\u25b2"), ` ${song.votes}${song.votes === 1 ? " vote" : " votes"}`),
-		el("button", { class: "x", "data-k": `r${song.id}`, "data-remove": String(song.id), "aria-label": `Remove ${song.title}` }, "\u00d7"),
-	], "Nothing queued. Scan the code and pick the next song.");
+		info(song.title, song.pickedBy === null ? song.artist : t("queue.pickedBy", { artist: song.artist, name: song.pickedBy })),
+		el("button", { class: "votes", "data-k": `v${song.id}`, "data-vote": String(song.id), "aria-pressed": String(song.mine), "aria-label": t("vote.label", { title: song.title, votes: votes(song.votes) }) },
+			el("span", { "aria-hidden": "true" }, "\u25b2"), ` ${votes(song.votes)}`),
+		el("button", { class: "x", "data-k": `r${song.id}`, "data-remove": String(song.id), "aria-label": t("remove", { title: song.title }) }, "\u00d7"),
+	], t("queue.scan"));
 }
 
 async function drawCode(): Promise<void> {
@@ -308,14 +306,59 @@ async function drawCode(): Promise<void> {
 	$("big").replaceChildren(picture());
 }
 
+// Where it plays: this page, or a device of Spotify's own that the server drives.
+
+let looking = 0;
+async function listDevices(): Promise<void> {
+	const list = $("device-list");
+	const here = el("li", { class: "row" }, el("button", { "data-device": "", ...(isPlayer() ? { "aria-current": "true" } : {}), disabled: !sdk },
+		el("b", {}, t(`where.this.${device}`)), el("span", {}, t(isPlayer() ? "where.chosen" : "where.this.text"))));
+	if (list.children.length === 0) list.replaceChildren(here);
+	else list.firstElementChild!.replaceWith(here);
+	const mine = ++looking;
+	$("device-hint").textContent = t("where.loading");
+	$("devices-login").hidden = true;
+	$<HTMLButtonElement>("devices-refresh").disabled = true;
+	try {
+		const { devices } = await call<{ devices: DeviceRow[] }>("/api/admin/devices");
+		if (mine !== looking) return;
+		list.replaceChildren(here, ...devices.map(({ id, name, kind, usable, chosen }) =>
+			el("li", { class: "row" }, el("button", { "data-device": id, disabled: !usable, ...(chosen ? { "aria-current": "true" } : {}) },
+				el("b", {}, name), el("span", {}, t(chosen ? "where.chosen" : usable ? `kind.${kind}` : "where.locked"))))));
+		$("device-hint").textContent = t(devices.length > 0 ? "where.missing" : "where.none");
+	} catch (error) {
+		if (mine !== looking) return;
+		$("device-hint").textContent = error instanceof CallError ? error.message : t("error");
+		$("devices-login").hidden = $("device-hint").textContent !== t("where.login");
+	}
+	$<HTMLButtonElement>("devices-refresh").disabled = false;
+}
+
+async function choose(id: string): Promise<void> {
+	if (id === "") {
+		$<HTMLDialogElement>("devices").close();
+		if (!isPlayer()) playHere();
+		return;
+	}
+	if (!(await act("/api/admin/device", { id }))) return void listDevices();
+	controlOnly.set(true);
+	$<HTMLDialogElement>("devices").close();
+}
+
+async function login(): Promise<void> {
+	const answer = await call<{ url: string }>("/api/admin/login", {}).catch(() => null);
+	if (answer) location.href = answer.url;
+	else say(t("error"));
+}
+
 async function addDevice(): Promise<void> {
 	try {
 		$<HTMLInputElement>("link").value = (await call<{ url: string }>("/api/admin/link", {})).url;
 	} catch (error) {
-		return say(error instanceof CallError ? error.message : "Something went wrong. Try again.");
+		return say(error instanceof CallError ? error.message : t("error"));
 	}
 	$("link-share").hidden = !("share" in navigator);
-	$("link-copy").textContent = "Copy";
+	$("link-copy").textContent = t("device.copy");
 	$<HTMLDialogElement>("add-device").showModal();
 	$("link-copy").focus();
 }
@@ -324,7 +367,7 @@ async function copyLink(): Promise<void> {
 	const link = $<HTMLInputElement>("link");
 	link.select();
 	const done = await navigator.clipboard.writeText(link.value).then(() => true, () => document.execCommand("copy"));
-	$("link-copy").textContent = done ? "Copied" : "Copy it by hand";
+	$("link-copy").textContent = t(done ? "device.copied" : "device.byHand");
 }
 $("add-device").addEventListener("close", () => {
 	$<HTMLInputElement>("link").value = "";
@@ -336,19 +379,19 @@ function newCode(): void {
 	const reset = () => {
 		clearTimeout(sure);
 		sure = 0;
-		button.textContent = "New code";
+		button.textContent = t("code.new");
 	};
 	if (!sure) {
-		button.textContent = "Lock everyone out?";
-		say("Everyone has to scan the new code. Click again to do it.");
+		button.textContent = t("code.sure");
+		say(t("code.warn"));
 		sure = window.setTimeout(reset, 5000);
 		return;
 	}
 	reset();
-	void act("/api/admin/new-code", {}).then((done) => done && say("This is the new code"));
+	void act("/api/admin/new-code", {}).then((done) => done && say(t("code.done")));
 }
 
-document.addEventListener("click", async (event) => {
+document.addEventListener("click", (event) => {
 	const target = event.target as Element;
 	if (target.closest("#big")) return $<HTMLDialogElement>("big").close();
 	const button = target.closest("button");
@@ -367,13 +410,17 @@ document.addEventListener("click", async (event) => {
 		draw();
 	} else if (button.id === "here") playHere();
 	else if (button.id === "go" && state.step === "play") playHere();
-	else if (button.id === "go") {
-		const answer = await call<{ url: string }>("/api/admin/login", {}).catch(() => null);
-		if (answer) location.href = answer.url;
-		else say("Something went wrong. Try again.");
-	}
+	else if (button.id === "go" || button.id === "devices-login") void login();
+	else if (button.dataset.where !== undefined) {
+		$("device-list").replaceChildren();
+		$<HTMLDialogElement>("devices").showModal();
+		void listDevices();
+	} else if (button.dataset.device !== undefined) void choose(button.dataset.device);
+	else if (button.id === "devices-refresh") void listDevices();
+	else if (button.id === "devices-close") $<HTMLDialogElement>("devices").close();
 });
 
+setupLanguage(draw);
 listen<AdminState>(`/api/admin/events?tab=${tab}`, (next) => {
 	const before = state;
 	state = next;
@@ -381,8 +428,8 @@ listen<AdminState>(`/api/admin/events?tab=${tab}`, (next) => {
 	if (next.step === "play" || next.step === "party") loadSdk();
 	follow(before);
 	draw();
-	if (next.problem && next.step === "party") say(next.problem, true);
+	if (next.problem && next.step === "party") say(t(next.problem), true);
 	else if (before?.problem && !next.problem) $("toast").classList.remove("on");
 }, () => isPlayer() || connecting !== 0 || search.active());
-if (location.hash === "#login-failed") say("The Spotify login didn't work. Try again.");
+if (location.hash === "#login-failed") say(t("login.failed"));
 if (location.hash) history.replaceState(null, "", "/admin");

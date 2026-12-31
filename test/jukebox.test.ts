@@ -73,8 +73,8 @@ test("most votes first, then longest waiting; one vote each, which can be taken 
 
 test("adding a queued song is a vote, once", () => {
 	box.add(anna, track("a"));
-	assert.match(box.add(tom, track("a")).message!, /counts as your vote/);
-	assert.match(box.add(tom, track("a")).message!, /already voted/);
+	assert.equal(box.add(tom, track("a")).message!.key, "add.vote");
+	assert.equal(box.add(tom, track("a")).message!.key, "add.again");
 	assert.equal(queue(), "A:2");
 	assert.equal(box.adminState().queue[0]!.pickedBy, "Anna");
 });
@@ -177,7 +177,7 @@ test("an empty queue stops, and the next song starts by itself", async () => {
 	box.add(anna, track("a"));
 	await ready();
 	report();
-	assert.match(box.skip(box.adminState().now!.playId).message!, /empty/);
+	assert.equal(box.skip(box.adminState().now!.playId).message!.key, "skip.empty");
 	report({ paused: true, positionMs: 0, past: true });
 	assert.equal(playing(), null);
 	box.add(tom, track("b"));
@@ -246,7 +246,7 @@ test("a device that isn't known yet is tried again; an unreachable one doesn't e
 	await box.idle();
 	assert.equal(playing(), "B");
 	assert.equal(box.adminState().step, "play");
-	assert.match(box.adminState().problem!, /reach/);
+	assert.equal(box.adminState().problem, "problem.unreachable");
 });
 
 test("a refused song is skipped, but not song after song", async () => {

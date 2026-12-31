@@ -1,8 +1,9 @@
 // The queue, the votes and what plays. One song moves on exactly once: every song played gets its own playId, and
 // whoever reports "this one is over" (the player page, the clock, the Skip button) has to name it.
 import { newToken, type Admin, type Guest, type Store } from "./store.ts";
-import { SpotifyError, type Spotify } from "./spotify.ts";
-import type { AdminState, GuestState, NowView, PlayerReport, Track } from "./types.ts";
+import { SpotifyError, type Playback, type Spotify } from "./spotify.ts";
+import { message, type Message } from "./web/text.ts";
+import type { AdminState, Device, GuestState, NowView, PlayerReport, Problem, Track } from "./types.ts";
 
 const MAX_WAITING = 3;
 /**
@@ -14,6 +15,19 @@ const PLAYER_GRACE = 5 * 60_000;
 const OVERTIME = 4_000;
 /** How long a started song may stay silent before we try again, then give up. */
 const SILENCE = 10_000;
+
+// A device of Spotify's own tells us nothing by itself, so we look. Every look counts against the same quota as the
+// guests' searches: about ten a song.
+const LOOK = 30_000;
+/** The last look before the end. From then on the clock is trusted, so that the next song is there before Autoplay. */
+const LAST_LOOK = 4_000;
+const TRUSTED = 12_000;
+/** The next song starts this much early, about what the command takes to get there. */
+const HEADSTART = 250;
+/** So close to its end, another song instead of ours is Autoplay and not a person. */
+const NEAR_END = 8_000;
+/** How long Autoplay is kept silent after the last song. */
+const QUIET = 12_000;
 
 interface Current {
 	playId: string;
@@ -36,9 +50,13 @@ interface Current {
 }
 
 interface Player {
-	tab: string;
+	/** The page that plays, or null for a device of Spotify's own (its app on a laptop, a speaker), driven from here. */
+	tab: string | null;
 	adminId: number;
 	deviceId: string;
+	/** Such a device's name and kind: its id may change when the app starts again. */
+	name?: string;
+	kind?: Device["kind"];
 }
 
 interface QueueRow {
@@ -51,7 +69,7 @@ interface QueueRow {
 
 export interface Answer {
 	ok: boolean;
-	message?: string;
+	message?: Message;
 }
 
 export interface JukeboxOptions {
@@ -73,12 +91,19 @@ export class Jukebox {
 	private readonly log: (text: string) => void;
 	private current: Current | null;
 	private player: Player | null;
-	private problem: string | null = null;
+	private problem: Problem | null = null;
 	private readonly tabs = new Map<string, number>();
 	private awaySince: number;
 	private startNumber = 0;
 	private starting: Promise<void> = Promise.resolve();
 	private failures = 0;
+	private nextLook = 0;
+	private lookedAt = 0;
+	private looking: Promise<void> | null = null;
+	/** Looks in a row that found nothing, or a pause. */
+	private misses = 0;
+	private pausedLooks = 0;
+	private quietUntil = 0;
 
 	constructor(options: JukeboxOptions) {
 		this.store = options.store;
@@ -112,26 +137,26 @@ export class Jukebox {
 	}
 
 	add(guest: Guest, track: Track): Answer {
-		if (this.current?.track.id === track.id) return { ok: false, message: "That song is playing right now" };
+		if (this.current?.track.id === track.id) return { ok: false, message: message("add.playing") };
 		const queued = this.store.row("SELECT id FROM queue WHERE track_id = ?", track.id);
 		if (queued) {
 			const fresh = this.store.run("INSERT OR IGNORE INTO votes VALUES (?, ?)", queued.id, guest.id) === 1;
 			if (fresh) this.changed();
-			return { ok: true, message: fresh ? "Already queued, so that counts as your vote" : "You already voted for that song" };
+			return { ok: true, message: message(fresh ? "add.vote" : "add.again") };
 		}
 		const waiting = Number(this.store.row("SELECT count(*) AS n FROM queue WHERE guest_id = ?", guest.id)!.n);
-		if (!guest.admin && waiting >= MAX_WAITING) return { ok: false, message: "You have three songs waiting. Let one play first." };
+		if (!guest.admin && waiting >= MAX_WAITING) return { ok: false, message: message("add.three") };
 		this.store.transaction(() => {
 			this.store.run("INSERT INTO queue (track_id, track, guest_id, added) VALUES (?, ?, ?, ?)", track.id, JSON.stringify(track), guest.id, this.now());
 			this.store.run("INSERT INTO votes SELECT id, ? FROM queue WHERE track_id = ?", guest.id, track.id);
 		});
 		this.playIfIdle();
 		this.changed();
-		return { ok: true, message: `${track.title} is in the queue` };
+		return { ok: true, message: message("add.done", { title: track.title }) };
 	}
 
 	vote(guest: Guest, queueId: number, on: boolean): Answer {
-		if (!this.store.row("SELECT 1 AS x FROM queue WHERE id = ?", queueId)) return { ok: false, message: "That song isn't in the queue any more" };
+		if (!this.store.row("SELECT 1 AS x FROM queue WHERE id = ?", queueId)) return { ok: false, message: message("vote.gone") };
 		if (on) this.store.run("INSERT OR IGNORE INTO votes VALUES (?, ?)", queueId, guest.id);
 		else this.store.run("DELETE FROM votes WHERE queue_id = ? AND guest_id = ?", queueId, guest.id);
 		this.changed();
@@ -146,7 +171,7 @@ export class Jukebox {
 
 	skip(playId: string): Answer {
 		if (this.current?.playId !== playId) return { ok: true };
-		if (this.queue().length === 0) return { ok: false, message: "The queue is empty" };
+		if (this.queue().length === 0) return { ok: false, message: message("skip.empty") };
 		this.finish(playId, "skipped");
 		return { ok: true };
 	}
@@ -159,7 +184,14 @@ export class Jukebox {
 		current.command++;
 		current.commandAt = this.now();
 		// A song that this device never got (it was paused across a reload) has to be started, not resumed.
-		if (!paused && this.player && current.device !== this.player.deviceId) this.start();
+		const { player } = this;
+		if (player?.tab === null) {
+			this.pausedLooks = 0;
+			this.nextLook = this.now() + 4000;
+			if (paused) this.silence();
+		}
+		// Such a device gets the song again with its place in it, whatever it plays by now.
+		if (!paused && player && (player.tab === null || current.device !== player.deviceId)) this.start();
 		this.changed();
 		return { ok: true };
 	}
@@ -200,7 +232,22 @@ export class Jukebox {
 		this.current = after;
 		this.startNumber++; // Whatever start is still under way is for the song before.
 		if (after) this.start();
+		else if (this.player?.tab === null) {
+			this.quietUntil = this.now() + QUIET;
+			this.nextLook = this.now() + 2000;
+			this.silence();
+		}
 		this.changed();
+	}
+
+	/** Pauses a device of Spotify's own, unless something of ours should play by the time it is our turn. */
+	private silence(): void {
+		this.starting = this.starting
+			.then(async () => {
+				const { current, player } = this;
+				if (player?.tab === null && (!current || current.paused)) await this.spotify.pause(player.deviceId);
+			})
+			.catch((error) => this.log(`pause: ${String(error)}`)); // It says 403 when it is paused already.
 	}
 
 	private playIfIdle(): void {
@@ -242,6 +289,8 @@ export class Jukebox {
 			if (!error) {
 				current.device = player.deviceId;
 				current.startedAt = current.commandAt = current.at = this.now();
+				this.nextLook = this.now() + 1500;
+				this.misses = this.pausedLooks = 0;
 				this.failures = 0;
 				this.problem = null;
 				this.log(`playing: ${current.track.title}`);
@@ -251,14 +300,15 @@ export class Jukebox {
 			const known = error instanceof SpotifyError ? error : null;
 			this.log(`Spotify didn't start ${current.track.title}: ${String(error)}`);
 			if (known?.status === 401) return this.changed();
-			if (known?.reason === "PREMIUM_REQUIRED") return this.losePlayer("This needs a Spotify Premium account");
+			if (known?.reason === "PREMIUM_REQUIRED") return this.losePlayer("problem.premium");
 			if (known?.status === 429) {
-				this.problem = "Spotify asked us to wait. The music goes on by itself.";
+				this.problem = "problem.wait";
 				this.changed();
 				await this.sleep(known.retryAfter * 1000);
 				continue;
 			}
 			if (attempt < 4) {
+				if (attempt > 1 && known?.status === 404 && player.tab === null) await this.findAgain(player).catch(() => null);
 				await this.sleep(attempt * this.retryDelay); // A device that just connected takes a moment to be known.
 				continue;
 			}
@@ -266,7 +316,7 @@ export class Jukebox {
 				return this.finish(current.playId, "Spotify refused, skipped");
 			}
 			this.failures = 0;
-			return this.losePlayer("Spotify can't reach this device. Press the button to try again.");
+			return this.losePlayer(player.tab === null ? "problem.gone" : "problem.unreachable");
 		}
 	}
 
@@ -293,7 +343,7 @@ export class Jukebox {
 	// The player page
 
 	private get online(): boolean {
-		return this.player !== null && (this.tabs.get(this.player.tab) ?? 0) > 0;
+		return this.player !== null && (this.player.tab === null || (this.tabs.get(this.player.tab) ?? 0) > 0);
 	}
 
 	tabOpened(tab: string): void {
@@ -332,15 +382,33 @@ export class Jukebox {
 		return { ok: true };
 	}
 
-	playerGone(tab: string, problem: string | null = null): void {
+	/** Plays on a device of Spotify's own from now on, and goes on with the song where it was. */
+	setDevice(admin: Admin, device: Device): void {
+		this.freeze();
+		this.player = { tab: null, adminId: admin.id, deviceId: device.id, name: device.name, kind: device.kind };
+		this.problem = null;
+		if (this.current) {
+			this.current.paused = false;
+			this.current.retried = false;
+			this.start();
+		}
+		this.playIfIdle();
+		this.changed();
+	}
+
+	isChosen(device: Device): boolean {
+		return this.player?.tab === null && this.player.deviceId === device.id;
+	}
+
+	playerGone(tab: string, problem: Problem | null = null): void {
 		if (this.player?.tab === tab) this.losePlayer(problem);
 	}
 
 	adminRevoked(isAdmin: (id: number) => boolean): void {
-		if (this.player && !isAdmin(this.player.adminId)) this.losePlayer(null);
+		if (this.player && this.player.tab !== null && !isAdmin(this.player.adminId)) this.losePlayer(null);
 	}
 
-	private losePlayer(problem: string | null): void {
+	private losePlayer(problem: Problem | null): void {
 		this.freeze();
 		if (this.current) {
 			this.current.device = null;
@@ -370,6 +438,11 @@ export class Jukebox {
 			if (!report.paused) this.finish(current.playId, "ended (something else plays)");
 			return;
 		}
+		this.heardOurs(current, report);
+	}
+
+	/** Our song on the player, as far as it says: that it's over, or where it is and whether it's paused. */
+	private heardOurs(current: Current, report: Pick<PlayerReport, "paused" | "positionMs" | "durationMs" | "past">): void {
 		const length = report.durationMs || current.durationMs;
 		if (current.heard && report.paused) {
 			const over = report.positionMs >= length - 500 || (report.positionMs === 0 && (report.past || this.position() >= length - 5000));
@@ -394,6 +467,128 @@ export class Jukebox {
 		else this.store.set("current", current);
 	}
 
+	// A device of Spotify's own
+
+	/** Looks what the device does. Nothing counts that was asked before our own latest command. */
+	private look(): Promise<void> {
+		this.looking ??= this.lookNow().finally(() => {
+			this.looking = null;
+		});
+		return this.looking;
+	}
+
+	private async lookNow(): Promise<void> {
+		const { current, player } = this;
+		if (!player) return;
+		const before = [this.startNumber, current?.command].join();
+		const stale = () => this.player !== player || this.current !== current || before !== [this.startNumber, this.current?.command].join();
+		this.nextLook = this.now() + LOOK;
+		try {
+			const seen = await this.spotify.playback();
+			if (stale()) return;
+			this.lookedAt = this.now();
+			const nothing = !seen || (seen.paused && !(current && seen.ids.includes(current.track.id)));
+			this.misses = nothing ? this.misses + 1 : 0;
+			if (!current) {
+				if (!nothing && this.now() < this.quietUntil && seen.device?.id === player.deviceId) this.silence();
+			} else if (current.device) {
+				if (nothing) await this.sawNothing(current, player, stale);
+				else this.saw(seen, current, player);
+			}
+			if (!stale()) this.planLook();
+		} catch (error) {
+			this.log(`look: ${String(error)}`);
+			if (!stale()) this.nextLook = this.now() + (error instanceof SpotifyError && error.retryAfter ? error.retryAfter * 1000 : 5000);
+		}
+	}
+
+	private saw(seen: Playback, current: Current, player: Player): void {
+		if (!seen.ids.includes(current.track.id)) {
+			if (!current.heard) return; // The song before, still leaving. If ours never comes, tick() sees to it.
+			if (this.position() >= current.durationMs - NEAR_END) return this.finish(current.playId, "ended (Autoplay went on)");
+			// A person chose another song. Theirs plays on, and ours waits for an admin to press Play.
+			this.freeze();
+			current.paused = true;
+			current.device = null;
+			this.problem = "problem.foreign";
+			return this.changed();
+		}
+		if (seen.device && seen.device.id !== player.deviceId) {
+			// A person moved the music in the Spotify app, so that is where it plays now.
+			Object.assign(player, { deviceId: seen.device.id, name: seen.device.name, kind: seen.device.kind });
+			current.device = seen.device.id;
+			this.changed();
+		}
+		this.pausedLooks = seen.paused ? this.pausedLooks + 1 : 0;
+		this.heardOurs(current, { ...seen, past: false });
+	}
+
+	private async sawNothing(current: Current, player: Player, stale: () => boolean): Promise<void> {
+		if (!current.heard) return;
+		if (this.position() >= current.durationMs - NEAR_END) return this.finish(current.playId, "ended");
+		// Between songs and devices Spotify now and then says "nothing", so one time is none.
+		if (current.paused || this.misses < 2) return;
+		const found = await this.findAgain(player, stale);
+		if (stale()) return;
+		if (found === "same") {
+			this.freeze();
+			current.paused = true;
+			current.device = null;
+			this.changed();
+		} else if (found === "again") {
+			this.freeze();
+			this.start();
+		} else this.losePlayer("problem.gone");
+	}
+
+	/** Whether the device is still there; under a new id, if its app started again. */
+	private async findAgain(player: Player, stale = () => this.player !== player): Promise<"same" | "again" | "gone"> {
+		const devices = await this.spotify.devices();
+		if (stale() || devices.some((device) => device.id === player.deviceId)) return "same";
+		const again = devices.find((device) => device.name === player.name && device.kind === player.kind && device.usable);
+		if (!again) return "gone";
+		player.deviceId = again.id;
+		return "again";
+	}
+
+	private planLook(): void {
+		const { current } = this;
+		const now = this.now();
+		let wait = Number.POSITIVE_INFINITY; // Nothing of ours plays there.
+		if (!current) wait = now < this.quietUntil ? 2500 : wait;
+		else if (current.device) {
+			const left = current.durationMs - this.position();
+			if (!current.heard) wait = 1500;
+			else if (this.misses > 0 && !current.paused) wait = 2000;
+			else if (current.paused) wait = Math.min(LOOK, 10_000 * 2 ** this.pausedLooks);
+			else if (left > LOOK + LAST_LOOK) wait = LOOK;
+			else if (left > LAST_LOOK + 500) wait = left - LAST_LOOK;
+			else {
+				wait = left + 1500;
+				setTimeout(() => this.tick(), left - HEADSTART).unref(); // tick() alone may be a second late.
+			}
+		}
+		this.nextLook = now + wait;
+	}
+
+	private tickDevice(current: Current | null): void {
+		if (current?.device && !current.paused) {
+			const trusted = this.now() - this.lookedAt < TRUSTED;
+			if (current.heard) {
+				if (trusted && this.position() >= current.durationMs - HEADSTART) return this.finish(current.playId, "ended");
+				// Spotify hasn't answered for a while.
+				if (this.now() - this.lookedAt > 3 * TRUSTED && this.position() >= current.durationMs + OVERTIME) return this.finish(current.playId, "ended (by the clock)");
+			} else if (this.now() - current.startedAt > SILENCE) return this.retrySilent(current);
+		}
+		if (this.now() >= this.nextLook) void this.look();
+	}
+
+	private retrySilent(current: Current): void {
+		if (current.retried) return this.losePlayer("problem.silent");
+		current.retried = true;
+		this.start();
+	}
+
 	/** Once a second: ends a song whose end nobody reported, retries a silent one, and lets go of a player that left. */
 	tick(): void {
 		const { current, player } = this;
@@ -402,13 +597,12 @@ export class Jukebox {
 			if (this.now() - this.awaySince > PLAYER_GRACE) this.losePlayer(null);
 			return;
 		}
+		if (player.tab === null) return this.tickDevice(current);
 		if (!current || current.paused || !current.device) return;
 		if (current.heard) {
 			if (this.position() >= current.durationMs + OVERTIME) this.finish(current.playId, "ended (by the clock)");
 		} else if (this.now() - current.startedAt > SILENCE) {
-			if (current.retried) return this.losePlayer("No sound came from this device. Press the button to try again.");
-			current.retried = true;
-			this.start();
+			this.retrySilent(current);
 		}
 	}
 
@@ -491,7 +685,8 @@ export class Jukebox {
 			})),
 			played: [],
 			asked: voter?.asked ?? false,
-			player: this.player?.tab ?? null,
+			player: this.player && (this.player.tab ?? "connect"),
+			playsOn: (this.player?.tab === null && this.player.name) || null,
 			code: this.store.guestCode().number,
 			problem: this.problem,
 		};

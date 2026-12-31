@@ -17,8 +17,8 @@ const problems: string[] = [];
 /** What a browser reports while the server is down or a page is refused is no fault of the page. */
 let expected = false;
 
-async function open(width: number, height: number, userAgent?: string): Promise<Page> {
-	const context = await browser.newContext({ viewport: { width, height }, userAgent });
+async function open(width: number, height: number, userAgent?: string, locale = "en-US"): Promise<Page> {
+	const context = await browser.newContext({ viewport: { width, height }, userAgent, locale });
 	const page = await context.newPage();
 	page.on("pageerror", (error) => problems.push(String(error)));
 	page.on("console", (message) => {
@@ -28,8 +28,8 @@ async function open(width: number, height: number, userAgent?: string): Promise<
 }
 const step = (text: string) => console.log(`ok  ${text}`);
 const titles = (page: Page, list: string) => page.locator(`${list} .row .n`).allTextContents();
-async function until(what: string, check: () => Promise<boolean> | boolean): Promise<void> {
-	for (let i = 0; i < 100; i++) {
+async function until(what: string, check: () => Promise<boolean> | boolean, seconds = 10): Promise<void> {
+	for (let i = 0; i < seconds * 10; i++) {
 		if (await check()) return;
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
@@ -320,6 +320,80 @@ try {
 		await until("on again", () => music.playing?.index === 1 && music.devices.size === 1);
 		assert.equal(jukebox.adminState().queue.length, 1);
 		step("a laptop reload doesn't put the phone back into setup");
+
+		// Spotify's own app on the laptop instead of our page.
+		await laptop.close();
+		await phone.waitForSelector("text=No device is playing right now.");
+		await phone.click("#here:not(:disabled)");
+		await until("the phone's page plays", () => music.devices.size === 1 && music.playing?.index === 1);
+		await phone.waitForTimeout(4500);
+		await phone.click(".where [data-where]");
+		await phone.waitForSelector("text=Open Spotify on the device you want");
+		assert.equal(await phone.locator("#device-list .row").count(), 1, "only the phone itself, and that once");
+		await phone.screenshot({ path: "shots/devices-none.png" });
+		const spotifyApp = music.addDevice("Mario's Laptop");
+		music.addDevice("TV in the living room", "TV", true);
+		await phone.click("#devices-refresh");
+		await phone.waitForSelector("#device-list button:disabled:has-text('TV in the living room')");
+		await phone.screenshot({ path: "shots/devices.png" });
+		const starts = music.plays.length;
+		const place = music.playing!.positionMs + Date.now() - music.playing!.at;
+		await phone.click("text=Mario's Laptop");
+		await phone.waitForSelector("text=Playing on Mario's Laptop.");
+		await until("the app plays", () => music.playing?.device === spotifyApp);
+		assert.equal(music.plays.length, starts + 1);
+		assert.ok(Math.abs(music.plays.at(-1)!.positionMs - place) < 4000, "about where it was");
+		await until("the phone's own player is gone", () => music.devices.size === 0);
+		await phone.click("#pause");
+		await until("paused from the phone", () => music.playing!.paused);
+		await phone.click("#pause");
+		await until("and on again", () => !music.playing!.paused);
+		await add(phone, "falco", 5);
+		await done(phone);
+		await phone.waitForTimeout(2500);
+		// Nobody has to have our page open for the next song.
+		await phone.goto("about:blank");
+		music.person({ positionMs: 222_000 - 40_000 });
+		await until("a look notices the jump", async () => jukebox.adminState().now!.positionMs > 180_000, 35);
+		await until("the next song", () => music.playing?.index === 2, 45);
+		assert.equal(music.playing!.device, spotifyApp);
+		await phone.goto(`${second.origin}/admin`);
+		await phone.waitForSelector("text=Playing on Mario's Laptop.");
+		step("Spotify's app on the laptop plays, controlled from the phone, with no page of ours open");
+
+		await phone.click(".where [data-where]");
+		await phone.click("#device-list button[data-device='']:not(:disabled)");
+		await until("back on the phone", () => music.devices.size === 1 && music.playing?.device === [...music.devices][0]);
+		assert.equal(music.playing!.index, 2);
+		await phone.waitForFunction(() => (globalThis as any).document.getElementById("where")!.textContent === "");
+		step("and back to the phone's page");
+
+		await phone.click("[data-lang=de] >> visible=true");
+		await phone.waitForSelector("text=Als Nächstes");
+		await phone.waitForSelector("text=Song überspringen");
+		assert.equal(await phone.title(), "Party-Jukebox, Player");
+		await phone.fill("#q", "rock me");
+		await phone.waitForSelector("button:disabled:has-text('Abgestimmt')");
+		assert.equal(music.devices.size, 1, "changing the language doesn't touch the music");
+		await done(phone);
+		await phone.screenshot({ path: "shots/admin-de.png", fullPage: true });
+		const german = await open(360, 640, undefined, "de-AT");
+		await german.goto(second.origin);
+		await german.waitForSelector("text=Scann den QR-Code");
+		await german.goto(`${second.origin}/join#${second.store.guestCode().token}`);
+		await german.waitForSelector("text=Die meisten Stimmen zuerst");
+		await german.fill("#q", "queen");
+		await german.waitForSelector(`[data-add="${trackId(7)}"]:has-text("Wünschen")`);
+		await german.screenshot({ path: "shots/guest-de-search.png" });
+		await german.click(`[data-add="${trackId(7)}"]`);
+		await german.waitForSelector("text=Wie heißt du?");
+		await german.screenshot({ path: "shots/guest-de-name.png" });
+		await german.click("#ask-skip");
+		await toast(german, "Don't Stop Me Now ist in der Warteschlange");
+		await german.click("[data-lang=en]");
+		await german.reload();
+		assert.equal(await german.locator("html").getAttribute("lang"), "en", "remembered");
+		step("German from the browser or by the switch, live and remembered");
 	} finally {
 		second.stop();
 	}

@@ -1,7 +1,7 @@
 // Spotify's Web API and login (authorization code with PKCE, no client secret), server side only.
 import { createHash } from "node:crypto";
 import { hash, newToken, type Store } from "./store.ts";
-import type { Track } from "./types.ts";
+import type { Device, Track } from "./types.ts";
 
 // `streaming` with the two user-read scopes is what the Web Playback SDK asks for; the playback scopes start songs.
 const SCOPES = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state";
@@ -27,7 +27,28 @@ interface Tokens {
 	expires: number;
 }
 
+interface ApiDevice {
+	id: string | null;
+	is_restricted?: boolean;
+	name?: string;
+	type?: string;
+}
+
+/** What the account plays right now, wherever that is. */
+export interface Playback {
+	device: Device | null;
+	/** The track's id, and the original's when Spotify swapped it for another release. */
+	ids: string[];
+	paused: boolean;
+	positionMs: number;
+	durationMs: number;
+}
+
+/** What our own player page is called in Spotify's list of devices. */
+export const PLAYER_NAME = "Party jukebox";
+
 interface ApiTrack {
+	linked_from?: { id?: string };
 	id?: string | null;
 	uri?: string;
 	name?: string;
@@ -45,6 +66,13 @@ export interface SpotifyOptions {
 	/** Only tests change these: production has no setting for them. */
 	apiUrl?: string;
 	accountsUrl?: string;
+}
+
+const KINDS: Record<string, Device["kind"]> = { computer: "computer", smartphone: "phone", tablet: "tablet", speaker: "speaker", avr: "speaker", stb: "tv", tv: "tv" };
+
+function toDevice(device: ApiDevice | null | undefined): Device | null {
+	if (!device?.id) return null;
+	return { id: device.id, name: device.name || "Spotify", kind: KINDS[(device.type ?? "").toLowerCase()] ?? "other", usable: device.is_restricted !== true };
 }
 
 function toTrack(item: ApiTrack | null): Track | null {
@@ -251,6 +279,30 @@ export class Spotify {
 			if (error instanceof SpotifyError && (error.status === 404 || error.status === 400)) return null;
 			throw error;
 		}
+	}
+
+	/** The account's devices, without our own page. */
+	async devices(): Promise<Device[]> {
+		const data = (await this.request("player", "GET", "/me/player/devices")) as { devices?: ApiDevice[] } | undefined;
+		return (data?.devices ?? []).map(toDevice).filter((device) => device !== null && device.name !== PLAYER_NAME) as Device[];
+	}
+
+	async playback(): Promise<Playback | null> {
+		const data = (await this.request("player", "GET", "/me/player")) as
+			| { device?: ApiDevice; is_playing?: boolean; progress_ms?: number | null; item?: ApiTrack | null }
+			| undefined;
+		if (!data) return null; // 204: nothing is active.
+		return {
+			device: toDevice(data.device),
+			ids: [data.item?.id, data.item?.linked_from?.id].filter((id): id is string => typeof id === "string"),
+			paused: data.is_playing !== true,
+			positionMs: data.progress_ms ?? 0,
+			durationMs: data.item?.duration_ms ?? 0,
+		};
+	}
+
+	async pause(deviceId: string): Promise<void> {
+		await this.request("player", "PUT", `/me/player/pause?${new URLSearchParams({ device_id: deviceId })}`);
 	}
 
 	async play(deviceId: string, uri: string, positionMs: number): Promise<void> {

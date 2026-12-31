@@ -1,6 +1,41 @@
+import { isLanguage, message, texts, translate, type Key, type Language, type Values } from "./text.ts";
+
 // What both pages use: building elements (text only ever goes in as text), lists that move, calls and live updates.
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+// Language: the server writes the page in the right one; the switch changes it here, without a reload.
+
+const root = document.documentElement;
+const language = (): Language => (isLanguage(root.lang) ? root.lang : "en");
+
+export function t<K extends Key>(key: K, ...values: Values<K>): string {
+	return translate(language(), message(key, ...values));
+}
+
+export function votes(count: number): string {
+	return count === 1 ? t("votes.one") : t("votes.many", { count });
+}
+
+/** Makes the DE / EN buttons work; `draw` draws again what isn't marked in the page. */
+export function setupLanguage(draw: () => void): void {
+	const mark = () => {
+		for (const button of document.querySelectorAll<HTMLElement>("[data-lang]")) button.setAttribute("aria-pressed", String(button.dataset.lang === language()));
+	};
+	document.addEventListener("click", (event) => {
+		const chosen = (event.target as Element).closest<HTMLElement>("[data-lang]")?.dataset.lang;
+		if (!isLanguage(chosen)) return;
+		document.cookie = `lang=${chosen}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`;
+		root.lang = chosen;
+		const words = texts[chosen];
+		for (const element of document.querySelectorAll<HTMLElement>("[data-t]")) element.textContent = words[element.dataset.t as Key];
+		for (const element of document.querySelectorAll<HTMLElement>("[data-label]")) element.setAttribute("aria-label", words[element.dataset.label as Key]);
+		for (const element of document.querySelectorAll<HTMLElement>("[data-hint]")) element.setAttribute("placeholder", words[element.dataset.hint as Key]);
+		mark();
+		draw();
+	});
+	mark();
+}
 
 type Child = Node | string | null | false;
 
@@ -40,7 +75,7 @@ export function fill<T>(list: HTMLElement, items: T[], key: (item: T) => string,
 	const old = new Map<string, { row: HTMLElement; top: number }>();
 	for (const row of list.children) if (row instanceof HTMLElement && row.dataset.key) old.set(row.dataset.key, { row, top: row.offsetTop });
 	const rows = items.map((item) => {
-		const signature = JSON.stringify(item);
+		const signature = language() + JSON.stringify(item);
 		const before = old.get(key(item))?.row;
 		if (before && drawn.get(before) === signature) return before;
 		const row = el("li", { class: "row", "data-key": key(item) }, ...draw(item));
@@ -67,11 +102,11 @@ export async function call<T = { message?: string }>(path: string, body?: unknow
 		response = await fetch(path, body === undefined ? { signal } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
 	} catch (error) {
 		if (signal?.aborted) throw error;
-		throw new CallError("No connection. Try again.");
+		throw new CallError(t("error.offline"));
 	}
 	if (response.status === 401) location.reload();
 	const data = (await response.json().catch(() => ({}))) as T & { message?: string };
-	if (!response.ok) throw new CallError(data.message ?? "Something went wrong. Try again.");
+	if (!response.ok) throw new CallError(data.message ?? t("error"));
 	return data;
 }
 
@@ -82,7 +117,7 @@ export async function act(path: string, body: unknown): Promise<boolean> {
 		if (message) say(message);
 		return true;
 	} catch (error) {
-		say(error instanceof CallError ? error.message : "Something went wrong. Try again.");
+		say(error instanceof CallError ? error.message : t("error"));
 		return false;
 	}
 }

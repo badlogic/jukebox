@@ -1,5 +1,7 @@
 // What the server sends and the pages read. Used by both, so it holds types only.
 
+import type { Key } from "./web/text.ts";
+
 export interface Track {
 	id: string;
 	uri: string;
@@ -55,6 +57,9 @@ export interface AdminQueueItem {
 	pickedBy: string | null;
 }
 
+/** Why nothing plays: the name of a text. */
+export type Problem = Extract<Key, `problem.${string}`>;
+
 export interface AdminState {
 	step: "client-id" | "login" | "play" | "party";
 	now: (NowView & { pickedBy: string | null; command: number; wantPaused: boolean }) | null;
@@ -62,11 +67,13 @@ export interface AdminState {
 	/** Always empty, like the guests' one. */
 	played: string[];
 	asked: boolean;
-	/** The tab that is the player, or null. */
+	/** The tab that is the player, "connect" for a device of Spotify's own, or null. */
 	player: string | null;
+	/** The name of the Spotify device that plays, when it isn't one of our pages. */
+	playsOn: string | null;
 	/** Changes when the guest code changes. */
 	code: number;
-	problem: string | null;
+	problem: Problem | null;
 }
 
 export interface PlayerReport {
@@ -79,6 +86,19 @@ export interface PlayerReport {
 	durationMs: number;
 	/** The SDK lists our track as already played. */
 	past: boolean;
+}
+
+/** A device of the Spotify account. */
+export interface Device {
+	id: string;
+	name: string;
+	kind: "computer" | "phone" | "tablet" | "speaker" | "tv" | "other";
+	/** False: Spotify takes no commands for it. */
+	usable: boolean;
+}
+
+export interface DeviceRow extends Device {
+	chosen: boolean;
 }
 
 export interface SearchHit {

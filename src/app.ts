@@ -8,7 +8,8 @@ import { Limit } from "./limit.ts";
 import { adminPage, claimPage, guestPage, joinPage, refusedPage } from "./pages.ts";
 import { Spotify, SpotifyError } from "./spotify.ts";
 import { DEVICE_LINK_TTL, hash, newToken, type Admin, type Guest, type Store } from "./store.ts";
-import type { PlayerReport, SearchHit } from "./types.ts";
+import type { Device, DeviceRow, PlayerReport, SearchHit } from "./types.ts";
+import { isLanguage, message, translate, type Key, type Language, type Message } from "./web/text.ts";
 
 const GUEST_COOKIE = "__Host-guest";
 const ADMIN_COOKIE = "__Host-admin";
@@ -34,9 +35,11 @@ export interface App {
 
 class HttpError extends Error {
 	readonly status: number;
-	constructor(status: number, message: string) {
-		super(message);
+	readonly text: Message;
+	constructor(status: number, text: Key | Message) {
+		super(typeof text === "string" ? text : text.key);
 		this.status = status;
+		this.text = typeof text === "string" ? { key: text, values: {} } : text;
 	}
 }
 
@@ -65,6 +68,13 @@ function address(request: IncomingMessage): string {
 	return (Array.isArray(forwarded) ? forwarded.at(-1) : forwarded)?.split(",").at(-1)?.trim() || request.socket.remoteAddress || "";
 }
 
+/** The one chosen on the page, else the browser's first: German for any kind of German. */
+function language(request: IncomingMessage): Language {
+	const chosen = cookies(request).lang;
+	if (isLanguage(chosen)) return chosen;
+	return /^\s*de\b/i.test(request.headers["accept-language"] ?? "") ? "de" : "en";
+}
+
 function setCookie(name: string, value: string): string {
 	return `${name}=${value}; Path=/; Max-Age=${COOKIE_AGE}; HttpOnly; Secure; SameSite=Lax`;
 }
@@ -79,13 +89,13 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
 	let text = "";
 	for await (const chunk of request) {
 		text += chunk;
-		if (text.length > 4096) throw new HttpError(413, "Too much data");
+		if (text.length > 4096) throw new HttpError(413, "error");
 	}
 	try {
 		const value: unknown = text ? JSON.parse(text) : {};
 		if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
 	} catch {}
-	throw new HttpError(400, "Bad request");
+	throw new HttpError(400, "error");
 }
 
 const text = (value: unknown, max: number): string => (typeof value === "string" ? value.slice(0, max) : "");
@@ -96,9 +106,9 @@ function cleanName(value: unknown): string | null {
 	return [...name].slice(0, 24).join("").trim() || null;
 }
 
-function waitText(seconds: number): string {
-	if (seconds <= 90) return "Spotify needs a short break. Try again in a minute.";
-	return `Spotify needs a break. Search works again in about ${seconds < 5400 ? `${Math.ceil(seconds / 60)} minutes` : `${Math.ceil(seconds / 3600)} hours`}. You can still vote.`;
+function waitText(seconds: number): Message {
+	if (seconds <= 90) return message("error.wait");
+	return seconds < 5400 ? message("error.waitMinutes", { count: Math.ceil(seconds / 60) }) : message("error.waitHours", { count: Math.ceil(seconds / 3600) });
 }
 
 function script(name: string): string {
@@ -112,12 +122,13 @@ export function createApp(options: AppOptions): App {
 	const assets: Record<string, { type: string; body: string }> = {
 		"style.css": { type: "text/css", body: readFileSync(new URL("web/style.css", import.meta.url), "utf8") },
 		"shared.js": { type: "text/javascript", body: script("shared") },
+		"text.js": { type: "text/javascript", body: script("text") },
 		"search.js": { type: "text/javascript", body: script("search") },
 		"guest.js": { type: "text/javascript", body: script("guest") },
 		"admin.js": { type: "text/javascript", body: script("admin") },
 	};
 	/** Changes when the pages do; a page that doesn't play loads itself again then. */
-	const version = hash(JSON.stringify(assets) + guestPage + adminPage("")).slice(0, 12);
+	const version = hash(JSON.stringify(assets) + guestPage("en") + adminPage("en", "")).slice(0, 12);
 	const sdkUrl = fake?.sdkUrl ?? SDK_URL;
 
 	// Only wrong tokens count. A whole party shares one address, so the right guest code always gets in, however many
@@ -127,6 +138,7 @@ export function createApp(options: AppOptions): App {
 	const joins = new Limit(300, 10 * MINUTE);
 	const actions = new Limit(60, MINUTE);
 	const links = new Limit(10, 10 * MINUTE);
+	const deviceLists = new Limit(20, MINUTE);
 	const searches = new Limit(40, MINUTE);
 	const allSearches = new Limit(240, MINUTE);
 
@@ -202,10 +214,10 @@ export function createApp(options: AppOptions): App {
 		response.end(body);
 	}
 
-	function bare(response: ServerResponse, status: number, page: (nonce: string) => string): void {
+	function bare(response: ServerResponse, status: number, page: (nonce: string, language: Language) => string): void {
 		const nonce = newToken(16);
 		response.setHeader("Content-Security-Policy", `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`);
-		html(response, status, page(nonce));
+		html(response, status, page(nonce, languages.get(response) ?? "en"));
 	}
 
 	function redirect(response: ServerResponse, to: string): void {
@@ -213,7 +225,10 @@ export function createApp(options: AppOptions): App {
 		response.end();
 	}
 
-	const answer = (response: ServerResponse, result: Answer) => json(response, result.ok ? 200 : 409, result.message ? { message: result.message } : {});
+	/** The request's language, for what a response says. */
+	const languages = new WeakMap<ServerResponse, Language>();
+	const say = (response: ServerResponse, status: number, text: Message) => json(response, status, { message: translate(languages.get(response) ?? "en", text) });
+	const answer = (response: ServerResponse, { ok, message: text }: Answer) => (text ? say(response, ok ? 200 : 409, text) : json(response, ok ? 200 : 409, {}));
 
 	async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
 		const url = new URL(request.url ?? "/", origin);
@@ -233,10 +248,12 @@ export function createApp(options: AppOptions): App {
 		};
 		for (const [name, value] of Object.entries(headers)) response.setHeader(name, value);
 		if (fake?.handle(request, response)) return;
+		const lang = language(request);
+		languages.set(response, lang);
 
 		const post = method === "POST";
-		if (!post && method !== "GET") throw new HttpError(405, "Not allowed");
-		if (post && request.headers.origin !== origin) throw new HttpError(403, "Not allowed");
+		if (!post && method !== "GET") throw new HttpError(405, "error.refused");
+		if (post && request.headers.origin !== origin) throw new HttpError(403, "error.refused");
 
 		const jar = cookies(request);
 		const from = address(request);
@@ -247,11 +264,11 @@ export function createApp(options: AppOptions): App {
 		if (post && (path === "/api/join" || path === "/api/claim")) {
 			const token = text((await readBody(request)).token, 200);
 			const admin = path === "/api/claim";
-			if (admin ? badClaims.full(from) : !joins.take(from)) throw new HttpError(429, "Too many tries. Wait a few minutes.");
+			if (admin ? badClaims.full(from) : !joins.take(from)) throw new HttpError(429, "error.tries");
 			const entered = admin ? store.claimAdmin(token, deviceLabel(request.headers["user-agent"])) : store.join(token, jar[GUEST_COOKIE], store.admin(jar[ADMIN_COOKIE]));
 			if (!entered) {
-				if (!(admin ? badClaims : badJoins).take(from)) throw new HttpError(429, "Too many tries. Wait a few minutes.");
-				throw new HttpError(403, "This link doesn't work");
+				if (!(admin ? badClaims : badJoins).take(from)) throw new HttpError(429, "error.tries");
+				throw new HttpError(403, "error.link");
 			}
 			if (admin) log("a new admin device was registered");
 			response.setHeader("Set-Cookie", setCookie(admin ? ADMIN_COOKIE : GUEST_COOKIE, entered.cookie));
@@ -263,7 +280,7 @@ export function createApp(options: AppOptions): App {
 
 		if (path === "/admin" || path.startsWith("/api/admin/") || path === "/spotify/callback" || path === "/app/admin.js") {
 			if (!admin) {
-				if (path.startsWith("/api/")) throw new HttpError(401, "Not allowed");
+				if (path.startsWith("/api/")) throw new HttpError(401, "error.refused");
 				return bare(response, 403, refusedPage);
 			}
 			return handleAdmin(request, response, url, admin, jar, post);
@@ -271,8 +288,8 @@ export function createApp(options: AppOptions): App {
 		if (!guest) {
 			if (path === "/" && admin) return redirect(response, "/admin");
 			// The admin page shares the style sheet, the helpers and the search.
-			if (!(admin && ["/app/style.css", "/app/shared.js", "/app/search.js"].includes(path))) {
-				if (path.startsWith("/api/")) throw new HttpError(401, "Scan the QR code to join");
+			if (!(admin && ["/app/style.css", "/app/shared.js", "/app/search.js", "/app/text.js"].includes(path))) {
+				if (path.startsWith("/api/")) throw new HttpError(401, "error.join");
 				return bare(response, 403, refusedPage);
 			}
 		}
@@ -283,22 +300,22 @@ export function createApp(options: AppOptions): App {
 			response.end(asset.body);
 			return;
 		}
-		if (!guest) throw new HttpError(404, "Not found");
+		if (!guest) throw new HttpError(404, "error");
 		if (!post) {
-			if (path === "/") return html(response, 200, guestPage);
+			if (path === "/") return html(response, 200, guestPage(lang));
 			if (path === "/api/events") return openStream(request, response, { guest }, jar[GUEST_COOKIE]!, "");
 			if (path === "/api/search") return search(response, guest, url.searchParams.get("q") ?? "");
-			throw new HttpError(404, "Not found");
+			throw new HttpError(404, "error");
 		}
 
 		if (await takePart(response, path.slice(5), guest, await readBody(request))) return;
-		throw new HttpError(404, "Not found");
+		throw new HttpError(404, "error");
 	}
 
 	/** What guests and admin devices do alike, below /api/ and /api/admin/: give a name, vote, add. False: none of these. */
 	async function takePart(response: ServerResponse, action: string, voter: Guest, body: Record<string, unknown>): Promise<boolean> {
 		if (action !== "name" && action !== "vote" && action !== "add") return false;
-		if (!actions.take(`g${voter.id}`)) throw new HttpError(429, "That was a lot at once. Wait a minute.");
+		if (!actions.take(`g${voter.id}`)) throw new HttpError(429, "error.fast");
 		if (action === "name") {
 			store.nameGuest(voter.id, cleanName(body.name));
 			jukebox.changed();
@@ -307,18 +324,18 @@ export function createApp(options: AppOptions): App {
 			answer(response, jukebox.vote(voter, number(body.id), body.on === true));
 		} else {
 			const track = await spotify.track(text(body.track, 40)).catch((error: unknown) => {
-				throw new HttpError(503, error instanceof SpotifyError && error.status === 429 ? waitText(error.retryAfter) : "Spotify doesn't answer. Try again.");
+				throw new HttpError(503, error instanceof SpotifyError && error.status === 429 ? waitText(error.retryAfter) : "error.spotify");
 			});
-			if (!track) throw new HttpError(404, "Spotify can't play that song here");
+			if (!track) throw new HttpError(404, "add.unknown");
 			answer(response, jukebox.add(voter, track));
 		}
 		return true;
 	}
 
 	async function search(response: ServerResponse, guest: Guest, query: string): Promise<void> {
-		if (!spotify.connected) throw new HttpError(503, "The music isn't set up yet. Try again soon.");
+		if (!spotify.connected) throw new HttpError(503, "error.setup");
 		if (query.trim().length < 2 || query.length > 100) return json(response, 200, { hits: [] });
-		if (!searches.take(`g${guest.id}`) || !allSearches.take("all")) throw new HttpError(429, "That was a lot of searching. Wait a minute.");
+		if (!searches.take(`g${guest.id}`) || !allSearches.take("all")) throw new HttpError(429, "error.searches");
 		try {
 			const tracks = await spotify.search(query);
 			const hits: SearchHit[] = tracks.map(({ id, title, artist, art }) => ({ id, title, artist, art }));
@@ -329,8 +346,18 @@ export function createApp(options: AppOptions): App {
 				response.setHeader("Retry-After", String(error.retryAfter));
 				throw new HttpError(503, waitText(error.retryAfter));
 			}
-			throw new HttpError(503, "Spotify doesn't answer. Try again.");
+			throw new HttpError(503, "error.spotify");
 		}
+	}
+
+	async function listDevices(admin: Admin): Promise<Device[]> {
+		if (!deviceLists.take(`a${admin.id}`)) throw new HttpError(429, "error.fast");
+		return spotify.devices().catch((error: unknown) => {
+			log(`no device list: ${String(error)}`);
+			// A login from before we asked for this permission.
+			if (error instanceof SpotifyError && error.status === 403 && /scope/i.test(error.message)) throw new HttpError(409, "where.login");
+			throw new HttpError(503, error instanceof SpotifyError && error.status === 429 ? waitText(error.retryAfter) : "error.spotify");
+		});
 	}
 
 	async function handleAdmin(request: IncomingMessage, response: ServerResponse, url: URL, admin: Admin, jar: Record<string, string>, post: boolean): Promise<void> {
@@ -338,7 +365,7 @@ export function createApp(options: AppOptions): App {
 		if (!post) {
 			if (path === "/admin") {
 				response.setHeader("Content-Security-Policy", adminCsp);
-				return html(response, 200, adminPage(sdkUrl));
+				return html(response, 200, adminPage(languages.get(response) ?? "en", sdkUrl));
 			}
 			if (path === "/app/admin.js") {
 				response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
@@ -347,6 +374,10 @@ export function createApp(options: AppOptions): App {
 			}
 			if (path === "/api/admin/events") return openStream(request, response, { admin, guestCookie: jar[GUEST_COOKIE] }, jar[ADMIN_COOKIE]!, text(url.searchParams.get("tab"), 40));
 			if (path === "/api/admin/search") return search(response, store.voter(admin, jar[GUEST_COOKIE]), url.searchParams.get("q") ?? "");
+			if (path === "/api/admin/devices") {
+				const devices: DeviceRow[] = (await listDevices(admin)).map((device) => ({ ...device, chosen: jukebox.isChosen(device) }));
+				return json(response, 200, { devices });
+			}
 			if (path === "/api/admin/qr") {
 				const code = qrcode(0, "M");
 				code.addData(`${origin}/join#${store.guestCode().token}`);
@@ -364,7 +395,7 @@ export function createApp(options: AppOptions): App {
 				if (done) jukebox.loggedIn();
 				return redirect(response, done ? "/admin" : "/admin#login-failed");
 			}
-			throw new HttpError(404, "Not found");
+			throw new HttpError(404, "error");
 		}
 
 		const body = await readBody(request);
@@ -372,16 +403,24 @@ export function createApp(options: AppOptions): App {
 		const tab = text(body.tab, 40);
 		switch (path) {
 			case "/api/admin/login":
-				if (!spotify.clientId) throw new HttpError(409, "The Spotify client ID is missing");
+				if (!spotify.clientId) throw new HttpError(409, "setup.noId.text");
 				return json(response, 200, { url: spotify.authorizeUrl(admin.id) });
+			case "/api/admin/device": {
+				const id = text(body.id, 100);
+				const device = (await listDevices(admin)).find((other) => other.id === id && other.usable);
+				if (!device) throw new HttpError(409, "where.lost");
+				jukebox.setDevice(admin, device);
+				log(`playing on a Spotify device now (${device.kind})`);
+				return json(response, 200, {});
+			}
 			case "/api/admin/link":
-				if (!links.take(`a${admin.id}`)) throw new HttpError(429, "That was a lot of links. Wait a few minutes.");
+				if (!links.take(`a${admin.id}`)) throw new HttpError(429, "error.links");
 				return json(response, 200, { url: `${origin}/admin/claim#${store.newAdminLink(DEVICE_LINK_TTL)}` });
 			case "/api/admin/token":
 				return json(response, 200, {
 					token: await spotify.accessToken().catch((error: unknown) => {
 						log(`no access token: ${String(error)}`);
-						throw new HttpError(503, "Spotify doesn't answer. Try again.");
+						throw new HttpError(503, "error.spotify");
 					}),
 				});
 			case "/api/admin/pause":
@@ -397,11 +436,11 @@ export function createApp(options: AppOptions): App {
 				return json(response, 200, {});
 			case "/api/admin/player": {
 				const device = text(body.deviceId, 100);
-				if (!tab || !device) throw new HttpError(400, "Bad request");
+				if (!tab || !device) throw new HttpError(400, "error");
 				return answer(response, jukebox.setPlayer(admin, tab, device, body.clicked === true, body.playing === true));
 			}
 			case "/api/admin/player/gone":
-				jukebox.playerGone(tab, body.silent === true ? "The browser blocked the sound. Press the button to try again." : null);
+				jukebox.playerGone(tab, body.silent === true ? "problem.blocked" : null);
 				return json(response, 200, {});
 			case "/api/admin/player/report": {
 				const report: PlayerReport = {
@@ -417,14 +456,15 @@ export function createApp(options: AppOptions): App {
 				return json(response, 200, {});
 			}
 		}
-		throw new HttpError(404, "Not found");
+		throw new HttpError(404, "error");
 	}
 
 	const server = createServer((request, response) => {
 		handle(request, response).catch((error: unknown) => {
 			if (!(error instanceof HttpError)) log(`error in ${request.method} ${(request.url ?? "").split("?")[0]}: ${error instanceof Error ? error.stack : String(error)}`);
 			if (response.headersSent) return response.destroy();
-			json(response, error instanceof HttpError ? error.status : 500, { message: error instanceof HttpError ? error.message : "Something went wrong. Try again." });
+			if (error instanceof HttpError) say(response, error.status, error.text);
+			else say(response, 500, message("error"));
 		});
 	});
 

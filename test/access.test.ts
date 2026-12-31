@@ -40,8 +40,8 @@ const admin = () => enter("/api/claim", app.store.newAdminLink());
 
 const GUEST_GETS = ["/", "/app/guest.js", "/app/search.js", "/api/events", "/api/search?q=queen"];
 const GUEST_POSTS = ["/api/vote", "/api/add", "/api/name"];
-const ADMIN_GETS = ["/admin", "/app/admin.js", "/api/admin/events?tab=t", "/api/admin/qr", "/api/admin/search?q=queen", "/spotify/callback?code=a&state=b"];
-const ADMIN_POSTS = ["login", "token", "pause", "skip", "remove", "new-code", "player", "player/gone", "player/report", "name", "vote", "add", "link"].map((name) => `/api/admin/${name}`);
+const ADMIN_GETS = ["/admin", "/app/admin.js", "/api/admin/events?tab=t", "/api/admin/qr", "/api/admin/devices", "/api/admin/search?q=queen", "/spotify/callback?code=a&state=b"];
+const ADMIN_POSTS = ["login", "token", "pause", "skip", "remove", "new-code", "player", "player/gone", "player/report", "name", "vote", "add", "link", "device"].map((name) => `/api/admin/${name}`);
 
 test("without a cookie there is nothing but the scan page", async () => {
 	for (const cookie of [undefined, "__Host-guest=wrong; __Host-admin=wrong"]) {

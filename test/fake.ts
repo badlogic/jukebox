@@ -58,6 +58,11 @@ export class FakeSpotify {
 	playing: { device: string; index: number; positionMs: number; at: number; paused: boolean; over: boolean } | null = null;
 	/** The players that are connected, and so could make sound. */
 	readonly devices = new Set<string>();
+	/** Spotify's own apps and speakers, by id. */
+	readonly connect = new Map<string, { name: string; type: string; restricted: boolean }>();
+	/** What Spotify's apps do after a single song: go on with something similar. */
+	autoplay = true;
+	looks = 0;
 	private readonly codes = new Map<string, string>();
 	private access = "";
 	private refresh = "";
@@ -69,6 +74,10 @@ export class FakeSpotify {
 		if (playing.paused) return playing.positionMs;
 		const position = playing.positionMs + Date.now() - playing.at;
 		if (position < SONGS[playing.index]![2] * 1000) return position;
+		if (this.autoplay && this.connect.has(playing.device)) {
+			Object.assign(playing, { index: 19, positionMs: 0, at: Date.now() });
+			return 0;
+		}
 		// The way the real one ends a single song: back at the start, paused, the song itself in the list before it.
 		playing.paused = playing.over = true;
 		playing.positionMs = 0;
@@ -79,6 +88,24 @@ export class FakeSpotify {
 	jump(leftMs: number): void {
 		this.playing!.positionMs = SONGS[this.playing!.index]![2] * 1000 - leftMs;
 		this.playing!.at = Date.now();
+	}
+
+	addDevice(name: string, type = "Computer", restricted = false): string {
+		const id = `connect-${++this.count}`;
+		this.connect.set(id, { name, type, restricted });
+		return id;
+	}
+
+	/** Someone closes the app; what it played stops. */
+	removeDevice(id: string): void {
+		this.connect.delete(id);
+		if (this.playing?.device === id) this.playing = null;
+	}
+
+	/** Someone uses the Spotify app itself. */
+	person(change: { index?: number; positionMs?: number; paused?: boolean; device?: string }): void {
+		const positionMs = change.positionMs ?? (change.index === undefined ? this.position() : 0);
+		this.playing = { ...this.playing!, ...change, positionMs, at: Date.now(), over: false };
 	}
 
 	handle = (request: IncomingMessage, response: ServerResponse): boolean => {
@@ -166,9 +193,31 @@ export class FakeSpotify {
 			const index = SONGS.findIndex((_, other) => trackId(other) === path.slice(11));
 			return index < 0 ? json(404, { error: { status: 404, message: "Resource not found" } }) : json(200, song(index));
 		}
+		const about = (id: string) => {
+			const app = this.connect.get(id);
+			return { id, is_active: this.playing?.device === id, is_restricted: app?.restricted ?? false, name: app?.name ?? "Party jukebox", type: app?.type ?? "Computer" };
+		};
+		if (path === "/v1/me/player/devices") return json(200, { devices: [...this.devices, ...this.connect.keys()].map(about) });
+		if (path === "/v1/me/player") {
+			this.looks++;
+			const positionMs = this.position();
+			if (!this.playing) {
+				response.writeHead(204);
+				return void response.end();
+			}
+			return json(200, { device: about(this.playing.device), is_playing: !this.playing.paused, progress_ms: positionMs, item: song(this.playing.index) });
+		}
+		if (path === "/v1/me/player/pause") {
+			const target = url.searchParams.get("device_id") ?? "";
+			if (this.playing?.device !== target || this.playing.paused) return json(403, { error: { status: 403, message: "Player command failed: Restriction violated" } });
+			this.playing.positionMs = this.position();
+			this.playing.paused = true;
+			response.writeHead(204);
+			return void response.end();
+		}
 		if (path === "/v1/me/player/play") {
 			const target = url.searchParams.get("device_id") ?? "";
-			if (!this.devices.has(target)) return json(404, { error: { status: 404, message: "Device not found" } });
+			if (!this.devices.has(target) && !this.connect.has(target)) return json(404, { error: { status: 404, message: "Device not found" } });
 			const { uris, position_ms: positionMs } = JSON.parse(body) as { uris: string[]; position_ms: number };
 			const index = SONGS.findIndex((_, other) => `spotify:track:${trackId(other)}` === uris[0]);
 			this.playing = { device: target, index, positionMs, at: Date.now(), paused: false, over: false };
