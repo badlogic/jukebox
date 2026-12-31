@@ -1,0 +1,132 @@
+// What both pages use: building elements (text only ever goes in as text), lists that move, calls and live updates.
+
+export const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+type Child = Node | string | null | false;
+
+export function el(tag: string, attributes: Record<string, string | boolean> = {}, ...children: Child[]): HTMLElement {
+	const element = document.createElement(tag);
+	for (const [name, value] of Object.entries(attributes)) {
+		if (value === true) element.setAttribute(name, "");
+		else if (value !== false) element.setAttribute(name, value);
+	}
+	element.append(...children.filter((child): child is Node | string => child !== null && child !== false));
+	return element;
+}
+
+export function cover(url: string): HTMLElement {
+	return el("div", { class: "cover" }, url !== "" && el("img", { src: url, alt: "", decoding: "async" }));
+}
+
+export function info(title: string, line: string): HTMLElement {
+	return el("div", { class: "grow" }, el("div", { class: "n" }, title), el("div", { class: "s" }, line));
+}
+
+let toastTimer = 0;
+export function say(message: string, stay = false): void {
+	$("toast").textContent = message;
+	$("toast").classList.add("on");
+	clearTimeout(toastTimer);
+	if (!stay) toastTimer = window.setTimeout(() => $("toast").classList.remove("on"), 2600);
+}
+
+const drawn = new WeakMap<Element, string>();
+
+/** Draws a list again: rows that didn't change stay as they are, and rows that changed place slide there. */
+export function fill<T>(list: HTMLElement, items: T[], key: (item: T) => string, draw: (item: T) => Child[], empty: string): void {
+	const calm = matchMedia("(prefers-reduced-motion:reduce)").matches;
+	const active = document.activeElement;
+	const focus = active instanceof HTMLElement && list.contains(active) ? active.dataset.k : undefined;
+	const old = new Map<string, { row: HTMLElement; top: number }>();
+	for (const row of list.children) if (row instanceof HTMLElement && row.dataset.key) old.set(row.dataset.key, { row, top: row.offsetTop });
+	const rows = items.map((item) => {
+		const signature = JSON.stringify(item);
+		const before = old.get(key(item))?.row;
+		if (before && drawn.get(before) === signature) return before;
+		const row = el("li", { class: "row", "data-key": key(item) }, ...draw(item));
+		drawn.set(row, signature);
+		return row;
+	});
+	if (rows.length === 0) rows.push(el("li", { class: "empty" }, empty));
+	if (rows.length === list.children.length && rows.every((row, index) => row === list.children[index])) return;
+	list.replaceChildren(...rows);
+	for (const row of rows) {
+		const top = old.get(row.dataset.key ?? "")?.top;
+		if (calm || top === undefined || top === row.offsetTop) continue;
+		row.animate([{ transform: `translateY(${top - row.offsetTop}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,.8,.2,1)" });
+	}
+	if (focus) list.querySelector<HTMLElement>(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+}
+
+export class CallError extends Error {}
+
+/** Calls the server. Without a valid cookie any more, the page reloads into "Scan the QR code to join". */
+export async function call<T = { message?: string }>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+	let response: Response;
+	try {
+		response = await fetch(path, body === undefined ? { signal } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+	} catch (error) {
+		if (signal?.aborted) throw error;
+		throw new CallError("No connection. Try again.");
+	}
+	if (response.status === 401) location.reload();
+	const data = (await response.json().catch(() => ({}))) as T & { message?: string };
+	if (!response.ok) throw new CallError(data.message ?? "Something went wrong. Try again.");
+	return data;
+}
+
+/** Calls the server and shows what it says, good or bad. */
+export async function act(path: string, body: unknown): Promise<boolean> {
+	try {
+		const { message } = await call(path, body);
+		if (message) say(message);
+		return true;
+	} catch (error) {
+		say(error instanceof CallError ? error.message : "Something went wrong. Try again.");
+		return false;
+	}
+}
+
+/**
+ * Live updates. The browser reconnects by itself after a short drop, but gives up when the server answers with an
+ * error (a restart) and doesn't notice a line that went dead (a phone that slept), so this does both.
+ */
+export function listen<T>(path: string, onState: (state: T) => void): void {
+	let source: EventSource;
+	let heard = 0;
+	let retry = 0;
+	let timer = 0;
+	const open = () => {
+		clearTimeout(timer);
+		source?.close();
+		source = new EventSource(path);
+		heard = Date.now();
+		source.onmessage = (event) => {
+			heard = Date.now();
+			retry = 0;
+			onState(JSON.parse(event.data as string) as T);
+		};
+		source.addEventListener("ping", () => {
+			heard = Date.now();
+		});
+		source.onerror = () => {
+			if (source.readyState !== EventSource.CLOSED) return;
+			clearTimeout(timer);
+			timer = window.setTimeout(async () => {
+				// Refused rather than unreachable? Then show why.
+				const page = await fetch(location.pathname).catch(() => null);
+				if (page?.status === 403) location.reload();
+				else open();
+			}, Math.min(5000, 1000 * 2 ** retry++));
+		};
+	};
+	open();
+	const check = () => {
+		if (Date.now() - heard > 25_000) open();
+	};
+	setInterval(check, 5000);
+	document.addEventListener("visibilitychange", () => {
+		if (!document.hidden) check();
+	});
+	window.addEventListener("online", open);
+}

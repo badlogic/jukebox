@@ -1,0 +1,27 @@
+name: jukebox
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 5s
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      ORIGIN: https://jukebox.mariozechner.at
+    volumes:
+      - ./data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options: { max-size: 5m, max-file: "3" }
+    # caddy-docker-proxy reads these, gets the certificate and forwards to port 3000.
+    labels:
+      caddy: jukebox.mariozechner.at
+      caddy.reverse_proxy: "{{upstreams 3000}}"
+    networks: [caddy-network]
+networks:
+  caddy-network:
+    external: true

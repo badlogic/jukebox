@@ -1,0 +1,20 @@
+{
+	"name": "jukebox",
+	"private": true,
+	"type": "module",
+	"engines": { "node": ">=26" },
+	"scripts": {
+		"check": "tsc -p tsconfig.json && tsc -p tsconfig.web.json",
+		"test": "node --test 'test/*.test.ts'",
+		"dev": "node test/dev.ts",
+		"e2e": "node test/e2e.ts"
+	},
+	"dependencies": {
+		"qrcode-generator": "2.0.4"
+	},
+	"devDependencies": {
+		"@types/node": "^26.0.0",
+		"playwright-core": "1.66.1",
+		"typescript": "^5.9.0"
+	}
+}
