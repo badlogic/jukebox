@@ -8,7 +8,7 @@ const MAX_WAITING = 3;
 const REPLAY_AFTER = 2 * 60 * 60 * 1000;
 /**
  * How long the player page may be out of reach (bad Wi-Fi) before it has to be clicked again. Closing or reloading
- * the page gives the role back at once, and "Play on this laptop" on another device takes it at any time.
+ * the page gives the role back at once, and "Play here" on another device takes it at any time.
  */
 const PLAYER_GRACE = 5 * 60_000;
 /** How long past its length a song may run before the server ends it. */
@@ -126,7 +126,7 @@ export class Jukebox {
 		}
 		if (this.played().includes(track.id)) return { ok: false, message: "That song just played. Pick another one." };
 		const waiting = Number(this.store.row("SELECT count(*) AS n FROM queue WHERE guest_id = ?", guest.id)!.n);
-		if (waiting >= MAX_WAITING) return { ok: false, message: "You have three songs waiting. Let one play first." };
+		if (!guest.admin && waiting >= MAX_WAITING) return { ok: false, message: "You have three songs waiting. Let one play first." };
 		this.store.transaction(() => {
 			this.store.run("INSERT INTO queue (track_id, track, guest_id, added) VALUES (?, ?, ?, ?)", track.id, JSON.stringify(track), guest.id, this.now());
 			this.store.run("INSERT INTO votes SELECT id, ? FROM queue WHERE track_id = ?", guest.id, track.id);
@@ -277,7 +277,7 @@ export class Jukebox {
 				return this.finish(current.playId, "Spotify refused, skipped");
 			}
 			this.failures = 0;
-			return this.losePlayer("Spotify can't reach this laptop. Press the button to try again.");
+			return this.losePlayer("Spotify can't reach this device. Press the button to try again.");
 		}
 	}
 
@@ -417,7 +417,7 @@ export class Jukebox {
 		if (current.heard) {
 			if (this.position() >= current.durationMs + OVERTIME) this.finish(current.playId, "ended (by the clock)");
 		} else if (this.now() - current.startedAt > SILENCE) {
-			if (current.retried) return this.losePlayer("No sound came from this laptop. Press the button to try again.");
+			if (current.retried) return this.losePlayer("No sound came from this device. Press the button to try again.");
 			current.retried = true;
 			this.start();
 		}
@@ -448,17 +448,22 @@ export class Jukebox {
 		};
 	}
 
-	/** The queue once per change, not once per guest. */
-	guestStates(): (guest: Guest) => GuestState {
-		const queue = this.queue();
-		const now = this.nowView();
-		const played = this.played();
+	private votes(): Map<number, Set<number>> {
 		const votes = new Map<number, Set<number>>();
 		for (const row of this.store.rows("SELECT queue_id, guest_id FROM votes")) {
 			const guest = Number(row.guest_id);
 			if (!votes.has(guest)) votes.set(guest, new Set());
 			votes.get(guest)!.add(Number(row.queue_id));
 		}
+		return votes;
+	}
+
+	/** The queue once per change, not once per guest. */
+	guestStates(): (guest: Guest) => GuestState {
+		const queue = this.queue();
+		const now = this.nowView();
+		const played = this.played();
+		const votes = this.votes();
 		// While a song is only just starting it isn't "Paused" to a guest.
 		const shown = now && this.current && { ...now, paused: this.current.paused || !this.player };
 		return (guest) => ({
@@ -478,13 +483,26 @@ export class Jukebox {
 		});
 	}
 
-	adminState(): AdminState {
+	/** What an admin device sees; the voter says which votes are its own. */
+	adminState(voter: Guest | null = null): AdminState {
+		const mine = voter ? this.votes().get(voter.id) : undefined;
 		const now = this.nowView();
 		const { current } = this;
 		return {
 			step: !this.spotify.clientId ? "client-id" : !this.spotify.connected ? "login" : !this.player ? "play" : "party",
 			now: now && current && { ...now, pickedBy: current.pickedBy, command: current.command, wantPaused: current.paused },
-			queue: this.queue().map(({ id, track, name, votes }) => ({ id, title: track.title, artist: track.artist, art: track.art, votes, pickedBy: name })),
+			queue: this.queue().map(({ id, track, name, votes }) => ({
+				id,
+				trackId: track.id,
+				title: track.title,
+				artist: track.artist,
+				art: track.art,
+				votes,
+				mine: mine?.has(id) ?? false,
+				pickedBy: name,
+			})),
+			played: this.played(),
+			asked: voter?.asked ?? false,
 			player: this.player?.tab ?? null,
 			code: this.store.guestCode().number,
 			problem: this.problem,

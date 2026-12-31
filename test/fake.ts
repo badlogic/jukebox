@@ -17,7 +17,7 @@ function song(index: number) {
 
 const SDK = `(() => {
 class Player {
-	constructor(options) { this.options = options; this.on = {}; this.id = null; this.last = ""; this.state = null }
+	constructor(options) { this.options = options; this.on = {}; this.id = null; this.last = ""; this.state = null; addEventListener("pagehide", () => this.disconnect()) }
 	addListener(name, work) { (this.on[name] ??= []).push(work); return true }
 	emit(name, data) { for (const work of this.on[name] ?? []) work(data) }
 	async activateElement() {}
@@ -56,7 +56,8 @@ export class FakeSpotify {
 	readonly failures: { path: string; status: number; reason?: string; retryAfter?: number }[] = [];
 	refreshFails = "";
 	playing: { device: string; index: number; positionMs: number; at: number; paused: boolean; over: boolean } | null = null;
-	private readonly devices = new Set<string>();
+	/** The players that are connected, and so could make sound. */
+	readonly devices = new Set<string>();
 	private readonly codes = new Map<string, string>();
 	private access = "";
 	private refresh = "";

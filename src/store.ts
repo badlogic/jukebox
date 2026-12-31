@@ -4,6 +4,8 @@ import { chmodSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 export const ADMIN_LINK_TTL = 24 * 60 * 60 * 1000;
+/** For links made on an admin page, to be opened at once on the next device. */
+export const DEVICE_LINK_TTL = 15 * 60 * 1000;
 
 export function newToken(bytes = 32): string {
 	return randomBytes(bytes).toString("base64url");
@@ -19,10 +21,13 @@ export function sameHash(a: string, b: string): boolean {
 	return x.length === y.length && timingSafeEqual(x, y);
 }
 
+/** Someone who adds songs and votes: a guest, or an admin device. */
 export interface Guest {
 	id: number;
 	name: string | null;
 	asked: boolean;
+	/** An admin device: no limit on waiting songs. */
+	admin?: boolean;
 }
 
 export interface Admin {
@@ -70,6 +75,10 @@ export class Store {
 				state TEXT PRIMARY KEY, verifier TEXT NOT NULL, admin_id INTEGER NOT NULL, expires INTEGER NOT NULL
 			) STRICT;
 		`);
+		// Admin devices vote and add songs as a row in guests. Databases from before that lack the column.
+		if (!this.rows("PRAGMA table_info(admins)").some((column) => column.name === "guest_id")) {
+			this.db.exec("ALTER TABLE admins ADD COLUMN guest_id INTEGER REFERENCES guests(id)");
+		}
 		if (this.get("guest-code") === undefined) this.rotateGuestCode();
 	}
 
@@ -121,12 +130,18 @@ export class Store {
 		this.set("guest-code", { token: newToken(16), number });
 	}
 
-	/** Lets a guest in with the QR code's token. A guest who returns with a new code keeps their name, songs and votes. */
-	join(token: string, cookie: string | undefined): { cookie: string } | null {
+	/**
+	 * Lets a guest in with the QR code's token. A guest who returns with a new code keeps their name, songs and votes,
+	 * and an admin device that joins as a guest too stays one voter.
+	 */
+	join(token: string, cookie: string | undefined, admin: Admin | null = null): { cookie: string } | null {
 		const code = this.guestCode();
 		if (!sameHash(hash(token), hash(code.token))) return null;
 		if (cookie && this.run("UPDATE guests SET code = ? WHERE hash = ?", code.number, hash(cookie))) return { cookie };
 		const fresh = newToken();
+		if (admin && this.run("UPDATE guests SET hash = ?, code = ? WHERE id = (SELECT guest_id FROM admins WHERE id = ?)", hash(fresh), code.number, admin.id)) {
+			return { cookie: fresh };
+		}
 		this.run("INSERT INTO guests (hash, code, created) VALUES (?, ?, ?)", hash(fresh), code.number, this.now());
 		return { cookie: fresh };
 	}
@@ -139,14 +154,30 @@ export class Store {
 		return { id: Number(row.id), name: row.name === null ? null : String(row.name), asked: row.asked === 1 };
 	}
 
+	/** The voter an admin device is: the guest it already was in this browser, or a new one that no cookie opens. */
+	voter(admin: Admin, guestCookie: string | undefined): Guest {
+		const find = () => this.row("SELECT g.id, g.name, g.asked FROM admins a JOIN guests g ON g.id = a.guest_id WHERE a.id = ?", admin.id);
+		let row = find();
+		if (!row) {
+			this.transaction(() => {
+				const known = guestCookie ? this.row("SELECT id FROM guests WHERE hash = ?", hash(guestCookie)) : undefined;
+				// Not a hash, so no cookie matches it; and codes start at 1.
+				if (!known) this.run("INSERT INTO guests (hash, code, created) VALUES (?, 0, ?)", `admin ${admin.id}`, this.now());
+				this.run("UPDATE admins SET guest_id = coalesce(?, (SELECT id FROM guests WHERE hash = ?)) WHERE id = ?", known?.id ?? null, `admin ${admin.id}`, admin.id);
+			});
+			row = find()!;
+		}
+		return { id: Number(row.id), name: row.name === null ? null : String(row.name), asked: row.asked === 1, admin: true };
+	}
+
 	nameGuest(id: number, name: string | null): void {
 		this.run("UPDATE guests SET name = ?, asked = 1 WHERE id = ?", name, id);
 	}
 
-	newAdminLink(): string {
+	newAdminLink(ttl = ADMIN_LINK_TTL): string {
 		this.run("DELETE FROM admin_links WHERE expires < ?", this.now());
 		const token = newToken();
-		this.run("INSERT INTO admin_links VALUES (?, ?)", hash(token), this.now() + ADMIN_LINK_TTL);
+		this.run("INSERT INTO admin_links VALUES (?, ?)", hash(token), this.now() + ttl);
 		return token;
 	}
 

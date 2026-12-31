@@ -9,6 +9,10 @@ function page(title: string, theme: string, body: string, scripts: string): stri
 `;
 }
 
+/** Asks for a first name before someone's first song. */
+const askName = `<dialog class="ask" id="ask" aria-labelledby="ask-title"><form id="ask-form"><h2 id="ask-title">What's your first name?</h2><p>It shows on the big screen next to your songs.</p>
+<input id="name" type="text" aria-label="First name" autocomplete="given-name" maxlength="24" enterkeyhint="done"><div><button type="button" id="ask-skip">Skip</button><button class="add">Save</button></div></form></dialog>`;
+
 export const guestPage = page(
 	"Party jukebox",
 	"#14211b",
@@ -16,8 +20,7 @@ export const guestPage = page(
 <div class="search"><input id="q" type="search" placeholder="Search for a song" aria-label="Search for a song" autocomplete="off" enterkeyhint="search" maxlength="100"><button id="cancel">Done</button></div>
 <div class="scroll"><div class="head" id="head"></div><ul class="list" id="pq"></ul></div>
 <div class="toast" id="toast" role="status"></div>
-<dialog class="ask" id="ask" aria-labelledby="ask-title"><form id="ask-form"><h2 id="ask-title">What's your first name?</h2><p>It shows on the big screen next to your songs.</p>
-<input id="name" type="text" aria-label="First name" autocomplete="given-name" maxlength="24" enterkeyhint="done"><div><button type="button" id="ask-skip">Skip</button><button class="add">Save</button></div></form></dialog>
+${askName}
 </main></body>`,
 	`<script type="module" src="/app/guest.js"></script>`,
 );
@@ -27,11 +30,14 @@ export function adminPage(sdkUrl: string): string {
 		"Party jukebox, player",
 		"#14211b",
 		`<body class="admin" data-sdk="${sdkUrl}">
-<main class="tv" id="tv"><div class="setup"><h1 id="st"></h1><p id="sp"></p><button class="go" id="go"></button></div><div class="now" id="now"></div>
-<div class="lower"><div class="next"><h2>Up next</h2><ul class="list" id="tvq"></ul></div>
-<div class="join"><button id="qr" aria-label="Show the QR code large"></button><div><p>Scan to pick a song</p><button id="code" class="quiet">New code</button></div></div></div>
-<div class="ctl"><button id="pause">Pause</button><button id="skip">Skip song</button><button id="here" class="quiet" hidden>Play here instead</button></div></main>
-<dialog class="big" id="big" aria-label="QR code to join"></dialog><div class="toast" id="toast" role="status"></div></body>`,
+<main class="tv" id="tv"><div class="setup"><h1 id="st"></h1><p id="sp"></p><button class="go" id="go"></button><button class="quiet" id="control">Just control from here</button></div><div class="now" id="now"></div>
+<div class="lower"><div class="next"><div class="search"><h2 id="head">Up next</h2><input id="q" type="search" placeholder="Search for a song" aria-label="Search for a song" autocomplete="off" enterkeyhint="search" maxlength="100"><button id="cancel">Done</button></div><ul class="list" id="tvq"></ul></div>
+<div class="join"><button id="qr" aria-label="Show the QR code large"></button><div><p>Scan to pick a song</p><button id="code" class="quiet">New code</button><button id="device" class="quiet">Add a device</button></div></div></div>
+<div class="ctl"><button id="pause">Pause</button><button id="skip">Skip song</button><div class="where"><span id="where"></span><button id="here" class="quiet"></button></div></div></main>
+<dialog class="big" id="big" aria-label="QR code to join"></dialog><div class="toast" id="toast" role="status"></div>
+${askName}
+<dialog class="ask" id="add-device" aria-labelledby="add-title"><h2 id="add-title">Add a device</h2><p>Open this link on the other device. It works once, for 15 minutes.</p>
+<input id="link" type="text" readonly aria-label="Link for the other device"><div><button id="link-close">Close</button><button id="link-share">Share</button><button id="link-copy" class="add">Copy</button></div></dialog></body>`,
 		`<script type="module" src="/app/admin.js"></script>`,
 	);
 }

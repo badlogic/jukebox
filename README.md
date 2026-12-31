@@ -27,9 +27,10 @@ The settings (`.env`, see `.env.example`) and the database (`data/`) live in the
 `https://jukebox.mariozechner.at/spotify/callback`. No client secret is needed. The account needs Premium. A login lasts
 180 days, then the admin page asks for it again.
 
-**At the party:** open the site on the laptop, press "Play on this laptop", leave the tab open. "New code" under the QR
+**At the party:** open the site on the laptop, press "Play on this laptop", leave the tab open. "Add a device" makes a
+link, good for 15 minutes, for the next admin device; "Just control from here" uses one without its sound. "New code" under the QR
 code locks out everyone who came in with the old one. Other admin devices are remote controls, and can take over the
-sound with "Play here instead". Click the QR code to show it large.
+sound with "Play here instead". Admins search, add and vote like guests, without the limit of three waiting songs. Click the QR code to show it large.
 
 ## Work on it
 
@@ -47,7 +48,7 @@ CHROMIUM=/path/to/chrome npm run e2e     # a party in a real browser: one player
 - `src/spotify.ts`: login (PKCE), search and starting a song. `src/app.ts`: who may do what, and the live updates.
 - `src/store.ts`: SQLite. Cookies and links are stored as hashes. The guest code is the exception, because the admin
   page has to draw it again.
-- `src/web/`: the two pages. `test/fake.ts`: the fake Spotify. It isn't in the image, and the real server has no switch
+- `src/web/`: the two pages and what they share. `test/fake.ts`: the fake Spotify. It isn't in the image, and the real server has no switch
   for it.
 
 Both links carry their token after the `#`, which browsers don't send, so it can't end up in a server's or proxy's log.

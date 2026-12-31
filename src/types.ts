@@ -46,10 +46,12 @@ export interface GuestState {
 
 export interface AdminQueueItem {
 	id: number;
+	trackId: string;
 	title: string;
 	artist: string;
 	art: string;
 	votes: number;
+	mine: boolean;
 	pickedBy: string | null;
 }
 
@@ -57,6 +59,8 @@ export interface AdminState {
 	step: "client-id" | "login" | "play" | "party";
 	now: (NowView & { pickedBy: string | null; command: number; wantPaused: boolean }) | null;
 	queue: AdminQueueItem[];
+	played: string[];
+	asked: boolean;
 	/** The tab that is the player, or null. */
 	player: string | null;
 	/** Changes when the guest code changes. */

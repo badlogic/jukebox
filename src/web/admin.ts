@@ -1,5 +1,6 @@
 import type { AdminState } from "../types.ts";
-import { $, act, call, cover, el, fill, info, listen, say } from "./shared.ts";
+import { setupSearch } from "./search.ts";
+import { $, act, call, CallError, cover, el, fill, info, listen, say } from "./shared.ts";
 
 // The parts of Spotify's Web Playback SDK used here.
 interface SdkTrack {
@@ -27,6 +28,16 @@ declare global {
 		Spotify?: { Player: new (options: { name: string; getOAuthToken: (give: (token: string) => void) => void; volume: number }) => SdkPlayer };
 	}
 }
+
+/** Someone chose "Just control from here" on this device, or handed the music to another one. */
+const controlOnly = {
+	get: () => localStorage.getItem("control-only") === "yes",
+	set: (on: boolean) => (on ? localStorage.setItem("control-only", "yes") : localStorage.removeItem("control-only")),
+};
+/** This page has seen another device play, so it stays a remote control when that one stops for a moment. */
+let remote = false;
+const agent = navigator.userAgent;
+const device = /iPad|Android(?!.*Mobile)/.test(agent) ? "tablet" : /iPhone|Android|Mobile/.test(agent) ? "phone" : "laptop";
 
 /** Names this page load: the server lets one of them be the player. */
 const tab = crypto.randomUUID();
@@ -117,6 +128,7 @@ function stop(silent: boolean): void {
 
 function playHere(): void {
 	if (!sdk) return;
+	controlOnly.set(false);
 	clicked = true;
 	void sdk.activateElement();
 	void sdk.connect();
@@ -167,6 +179,7 @@ function follow(before: AdminState | null): void {
 	if (!sdk) return;
 	if (before?.player === tab && !isPlayer() && !connecting) {
 		// Another device took over, or the server gave up on this one.
+		if (state!.player) controlOnly.set(true);
 		const old = sdk;
 		sdk = null;
 		old.disconnect();
@@ -197,6 +210,9 @@ window.addEventListener("pagehide", () => {
 
 // Page
 
+let searching = false;
+const search = setupSearch("/api/admin", () => state, draw);
+
 function progress(): void {
 	const now = state?.now;
 	const bar = document.getElementById("fillbar");
@@ -209,10 +225,13 @@ setInterval(progress, 500);
 function drawSetup(step: AdminState["step"]): void {
 	const go = $<HTMLButtonElement>("go");
 	go.hidden = step === "client-id";
+	$("control").hidden = step !== "play";
 	if (step === "play") {
 		$("st").textContent = "Play the music here?";
-		$("sp").textContent = state!.problem ?? "Songs will come out of this laptop. Plug in the speakers, keep this tab open and keep the laptop awake.";
-		go.textContent = connecting ? "Starting" : "Play on this laptop";
+		$("sp").textContent = state!.problem ?? (device === "laptop"
+			? "Songs will come out of this laptop. Plug in the speakers, keep this tab open and keep the laptop awake."
+			: `Songs will come out of this ${device}. Connect it to the speakers, keep this page open and the screen on.`);
+		go.textContent = connecting ? "Starting" : `Play on this ${device}`;
 		go.disabled = connecting !== 0 || !sdk;
 	} else {
 		$("st").textContent = "Start the jukebox";
@@ -225,8 +244,10 @@ function drawSetup(step: AdminState["step"]): void {
 function draw(): void {
 	if (!state) return;
 	const { now, queue, step } = state;
-	$("tv").classList.toggle("setting", step !== "party");
-	if (step !== "party") drawSetup(step);
+	if (state.player && !isPlayer()) remote = true;
+	const setup = step === "play" ? !(controlOnly.get() || remote) || connecting !== 0 : step !== "party";
+	$("tv").classList.toggle("setting", setup);
+	if (setup) drawSetup(step);
 	const shown = now ? now.playId : "nothing";
 	if ($("now").dataset.shown !== shown) {
 		$("now").dataset.shown = shown;
@@ -239,22 +260,35 @@ function draw(): void {
 		);
 	}
 	progress();
-	fill($("tvq"), queue, (song) => String(song.id), (song) => [
-		cover(song.art),
-		info(song.title, song.artist + (song.pickedBy === null ? "" : `, picked by ${song.pickedBy}`)),
-		el("span", { class: "votes" }, `${song.votes}${song.votes === 1 ? " vote" : " votes"}`),
-		el("button", { class: "x", "data-k": `r${song.id}`, "data-remove": String(song.id), "aria-label": `Remove ${song.title}` }, "\u00d7"),
-	], "Nothing queued. Scan the code and pick the next song.");
+	drawList(queue);
 	const pause = $<HTMLButtonElement>("pause");
 	pause.textContent = now?.wantPaused ? "Play" : "Pause";
-	pause.disabled = !now;
-	$<HTMLButtonElement>("skip").disabled = !now;
+	pause.disabled = !now || !state.player;
+	$<HTMLButtonElement>("skip").disabled = !now || !state.player;
+	$("where").textContent = state.player ? "" : now ? "No device is playing right now." : "No device is playing yet.";
 	$("here").hidden = isPlayer();
+	$("here").textContent = state.player ? "Play here instead" : "Play here";
 	$<HTMLButtonElement>("here").disabled = !sdk || connecting !== 0;
 	if (state.code !== code) {
 		code = state.code;
 		void drawCode();
 	}
+}
+
+/** The queue, or while something is typed what was found, in the same place. */
+function drawList(queue: AdminState["queue"]): void {
+	if (searching !== search.active()) $("tvq").scrollTop = 0;
+	searching = search.active();
+	$("tv").classList.toggle("searching", searching);
+	$("head").textContent = searching ? "Results" : "Up next";
+	if (searching) return search.drawResults($("tvq"));
+	fill($("tvq"), queue, (song) => String(song.id), (song) => [
+		cover(song.art),
+		info(song.title, song.artist + (song.pickedBy === null ? "" : `, picked by ${song.pickedBy}`)),
+		el("button", { class: "votes", "data-k": `v${song.id}`, "data-vote": String(song.id), "aria-pressed": String(song.mine), "aria-label": `Vote for ${song.title}, ${song.votes} votes` },
+			el("span", { "aria-hidden": "true" }, "\u25b2"), ` ${song.votes}${song.votes === 1 ? " vote" : " votes"}`),
+		el("button", { class: "x", "data-k": `r${song.id}`, "data-remove": String(song.id), "aria-label": `Remove ${song.title}` }, "\u00d7"),
+	], "Nothing queued. Scan the code and pick the next song.");
 }
 
 async function drawCode(): Promise<void> {
@@ -273,6 +307,28 @@ async function drawCode(): Promise<void> {
 	$("qr").replaceChildren(picture());
 	$("big").replaceChildren(picture());
 }
+
+async function addDevice(): Promise<void> {
+	try {
+		$<HTMLInputElement>("link").value = (await call<{ url: string }>("/api/admin/link", {})).url;
+	} catch (error) {
+		return say(error instanceof CallError ? error.message : "Something went wrong. Try again.");
+	}
+	$("link-share").hidden = !("share" in navigator);
+	$("link-copy").textContent = "Copy";
+	$<HTMLDialogElement>("add-device").showModal();
+	$("link-copy").focus();
+}
+
+async function copyLink(): Promise<void> {
+	const link = $<HTMLInputElement>("link");
+	link.select();
+	const done = await navigator.clipboard.writeText(link.value).then(() => true, () => document.execCommand("copy"));
+	$("link-copy").textContent = done ? "Copied" : "Copy it by hand";
+}
+$("add-device").addEventListener("close", () => {
+	$<HTMLInputElement>("link").value = "";
+});
 
 let sure = 0;
 function newCode(): void {
@@ -302,7 +358,14 @@ document.addEventListener("click", async (event) => {
 	else if (button.id === "skip" && state.now) void act("/api/admin/skip", { playId: state.now.playId });
 	else if (button.id === "qr") $<HTMLDialogElement>("big").showModal();
 	else if (button.id === "code") newCode();
-	else if (button.id === "here") playHere();
+	else if (button.id === "device") void addDevice();
+	else if (button.id === "link-copy") void copyLink();
+	else if (button.id === "link-share") void navigator.share({ url: $<HTMLInputElement>("link").value }).catch(() => {});
+	else if (button.id === "link-close") $<HTMLDialogElement>("add-device").close();
+	else if (button.id === "control") {
+		controlOnly.set(true);
+		draw();
+	} else if (button.id === "here") playHere();
 	else if (button.id === "go" && state.step === "play") playHere();
 	else if (button.id === "go") {
 		const answer = await call<{ url: string }>("/api/admin/login", {}).catch(() => null);

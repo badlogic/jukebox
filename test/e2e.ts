@@ -17,8 +17,8 @@ const problems: string[] = [];
 /** What a browser reports while the server is down or a page is refused is no fault of the page. */
 let expected = false;
 
-async function open(width: number, height: number): Promise<Page> {
-	const context = await browser.newContext({ viewport: { width, height } });
+async function open(width: number, height: number, userAgent?: string): Promise<Page> {
+	const context = await browser.newContext({ viewport: { width, height }, userAgent });
 	const page = await context.newPage();
 	page.on("pageerror", (error) => problems.push(String(error)));
 	page.on("console", (message) => {
@@ -113,7 +113,7 @@ try {
 	await toast(tom, "counts as your vote");
 	await done(tom);
 	await order("adding again is a vote", ["Africa", "Don't Stop Me Now", "Rock Me Amadeus"], everywhere);
-	assert.match((await admin.locator("#tvq .row").nth(2).textContent())!, /^Rock Me AmadeusFalco1 vote/, "no name, no \"picked by\"");
+	assert.doesNotMatch((await admin.locator("#tvq .row").nth(2).textContent())!, /picked/, "no name, no \"picked by\"");
 	step("adding, voting and reordering show up live on all three pages");
 
 	await add(anna, "avicii", 18);
@@ -168,6 +168,13 @@ try {
 	await other.waitForSelector("#here:not([hidden]):not(:disabled)");
 	assert.equal(await admin.locator("#here:not([hidden])").count(), 0);
 	await other.screenshot({ path: "shots/admin-phone.png", fullPage: true });
+	await add(other, "stevie", 8);
+	await other.click("#ask-skip");
+	await toast(other, "Superstition is in the queue");
+	await done(other);
+	await order("added on the admin's phone", ["Rock Me Amadeus", "Superstition"], [...everywhere, [other, "#tvq"]]);
+	await other.click('[aria-label="Remove Superstition"]');
+	await order("and removed", ["Rock Me Amadeus"], everywhere);
 	await other.click("#here");
 	await until("it plays there", () => fake.plays.length === 5);
 	assert.notEqual(fake.plays[4]!.device, fake.plays[3]!.device);
@@ -177,6 +184,35 @@ try {
 	await admin.waitForSelector("#here", { state: "hidden" });
 	await other.context().close();
 	step("one player at a time, handed over by a click");
+
+	// Search and votes on the player page itself.
+	await admin.fill("#q", "falco");
+	await admin.click(`[data-add="${trackId(5)}"]`);
+	await toast(admin, "counts as your vote");
+	await admin.waitForSelector("button:disabled:has-text('Voted')");
+	await admin.fill("#q", "queen");
+	await admin.waitForSelector("button:disabled:has-text('Playing')");
+	await admin.waitForSelector("button:disabled:has-text('Played')");
+	assert.equal(await admin.textContent("#head"), "Results");
+	await admin.screenshot({ path: "shots/admin-search.png" });
+	await admin.fill("#q", "michael");
+	await admin.click(`[data-add="${trackId(6)}"]`);
+	await admin.waitForSelector("text=What's your first name?");
+	await admin.screenshot({ path: "shots/admin-name.png" });
+	await admin.fill("#name", "Mario");
+	await admin.click("text=Save");
+	await toast(admin, "Billie Jean is in the queue");
+	await add(admin, "opus", 12);
+	await toast(admin, "Live Is Life is in the queue");
+	await done(admin);
+	assert.equal(await admin.locator("#ask[open]").count(), 0, "asked once");
+	await admin.waitForSelector("text=Michael Jackson, picked by Mario");
+	await admin.click('[aria-label^="Vote for Rock Me Amadeus"][aria-pressed="true"]');
+	await until("the vote is taken back", async () => (await tom.locator(".vote").first().textContent())!.endsWith("1"));
+	for (const title of ["Billie Jean", "Live Is Life"]) await admin.click(`[aria-label="Remove ${title}"]`);
+	await order("back to one song", ["Rock Me Amadeus"], everywhere);
+	assert.equal(fake.plays.length, 6, "none of it touched the music");
+	step("the admin searches, adds and votes, on the laptop and on a phone");
 
 	// The server restarts while everybody looks at it.
 	await tom.click('[aria-label^="Vote for Rock Me Amadeus"]');
@@ -217,6 +253,76 @@ try {
 	await anna.goto(`${app.origin}/join?again#${app.store.guestCode().token}`);
 	await anna.waitForSelector("text=Playing now: Opus");
 	step("a new code locks the guests out until they scan it");
+
+	// Set up on the phone, handed over to the laptop.
+	const second = await start();
+	try {
+		const phone = await open(411, 780, "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36");
+		const laptop = await open(1280, 800);
+		const { fake: music, jukebox } = second;
+		await phone.goto(`${second.origin}/admin/claim#${second.store.newAdminLink()}`);
+		await phone.click("text=Use this device");
+		await phone.click("#go:has-text('Log in with Spotify')");
+		await phone.waitForSelector("#go:has-text('Play on this phone')");
+		assert.doesNotMatch((await phone.textContent(".setup"))!, /laptop/);
+		await phone.screenshot({ path: "shots/phone-play.png" });
+		await phone.click("text=Just control from here");
+		await phone.waitForSelector("text=No device is playing yet.");
+		await phone.reload();
+		await phone.waitForSelector("text=No device is playing yet.");
+		await phone.screenshot({ path: "shots/phone-control.png" });
+		step("a phone can be a remote control before anything plays, and stays one");
+
+		await phone.click("#here:not(:disabled)");
+		await phone.waitForSelector("#here", { state: "hidden" });
+		for (const index of [0, 1, 2]) {
+			await add(phone, ["dancing", "september", "brightside"][index]!, index);
+			if (index === 0) await phone.click("#ask-skip");
+			await toast(phone, ["Dancing Queen", "September", "Mr. Brightside"][index]!);
+		}
+		await done(phone);
+		await until("the phone plays", () => music.plays.length === 1);
+		music.jump(131_000); // 100 seconds in
+		await phone.waitForTimeout(4500);
+
+		await phone.click("#device");
+		await phone.waitForSelector("#add-device[open]");
+		const link = await phone.inputValue("#link");
+		await phone.screenshot({ path: "shots/phone-add-device.png" });
+		await phone.click("#link-close");
+		await until("the link leaves the page", async () => (await phone.inputValue("#link")) === "");
+		await laptop.goto(link);
+		await laptop.click("text=Use this device");
+		await laptop.click("#here:not(:disabled):has-text('Play here instead')");
+		await until("the laptop plays", () => music.plays.length === 2);
+		await phone.waitForSelector("#here:not([hidden]):has-text('Play here instead')");
+		await laptop.waitForTimeout(5000);
+		assert.equal(music.plays.length, 2);
+		assert.equal(music.plays[1]!.index, 0, "the same song");
+		assert.ok(music.plays[1]!.positionMs > 102_000 && music.plays[1]!.positionMs < 115_000, `about where it was: ${music.plays[1]!.positionMs}`);
+		assert.deepEqual([...music.devices], [music.plays[1]!.device], "only the laptop is connected");
+		assert.equal(music.playing!.device, music.plays[1]!.device);
+		await order("queue intact", ["September", "Mr. Brightside"], [[phone, "#tvq"], [laptop, "#tvq"]]);
+		await phone.click("#pause");
+		await until("the phone pauses it", () => music.playing!.paused);
+		await phone.click("#pause");
+		await until("and plays it", () => !music.playing!.paused);
+		await phone.click("#skip");
+		await until("and skips", () => music.playing!.index === 1);
+		assert.equal(music.playing!.device, music.plays[1]!.device, "on the laptop");
+		step("the music moves from phone to laptop mid-song, and the phone still controls it");
+
+		await laptop.reload();
+		await laptop.waitForSelector("#go:has-text('Play on this laptop')");
+		await phone.waitForSelector("text=No device is playing right now.");
+		assert.equal(await phone.locator(".tv.setting").count(), 0);
+		await laptop.click("#go:not(:disabled)");
+		await until("on again", () => music.playing?.index === 1 && music.devices.size === 1);
+		assert.equal(jukebox.adminState().queue.length, 1);
+		step("a laptop reload doesn't put the phone back into setup");
+	} finally {
+		second.stop();
+	}
 
 	assert.deepEqual(problems, []);
 	step("no script or content policy errors in any page");

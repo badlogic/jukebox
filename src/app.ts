@@ -7,7 +7,7 @@ import { Jukebox, type Answer } from "./jukebox.ts";
 import { Limit } from "./limit.ts";
 import { adminPage, claimPage, guestPage, joinPage, refusedPage } from "./pages.ts";
 import { Spotify, SpotifyError } from "./spotify.ts";
-import { newToken, type Admin, type Guest, type Store } from "./store.ts";
+import { DEVICE_LINK_TTL, newToken, type Admin, type Guest, type Store } from "./store.ts";
 import type { PlayerReport, SearchHit } from "./types.ts";
 
 const GUEST_COOKIE = "__Host-guest";
@@ -45,6 +45,8 @@ interface Stream {
 	guest?: Guest;
 	admin?: Admin;
 	cookie: string;
+	/** The guest cookie an admin device may have as well. */
+	guestCookie?: string;
 	last: string;
 }
 
@@ -110,6 +112,7 @@ export function createApp(options: AppOptions): App {
 	const assets: Record<string, { type: string; body: string }> = {
 		"style.css": { type: "text/css", body: readFileSync(new URL("web/style.css", import.meta.url), "utf8") },
 		"shared.js": { type: "text/javascript", body: script("shared") },
+		"search.js": { type: "text/javascript", body: script("search") },
 		"guest.js": { type: "text/javascript", body: script("guest") },
 		"admin.js": { type: "text/javascript", body: script("admin") },
 	};
@@ -121,6 +124,7 @@ export function createApp(options: AppOptions): App {
 	const badJoins = new Limit(60, 10 * MINUTE);
 	const joins = new Limit(300, 10 * MINUTE);
 	const actions = new Limit(60, MINUTE);
+	const links = new Limit(10, 10 * MINUTE);
 	const searches = new Limit(40, MINUTE);
 	const allSearches = new Limit(240, MINUTE);
 
@@ -143,10 +147,10 @@ export function createApp(options: AppOptions): App {
 	function sendAll(): void {
 		sending = null;
 		const guestState = jukebox.guestStates();
-		const adminState = jukebox.adminState();
 		for (const stream of [...streams]) {
 			if (stream.admin) {
-				if (store.admin(stream.cookie)) send(stream, adminState);
+				const admin = store.admin(stream.cookie);
+				if (admin) send(stream, jukebox.adminState(store.voter(admin, stream.guestCookie)));
 				else stream.response.end();
 			} else {
 				const guest = store.guest(stream.cookie);
@@ -160,7 +164,7 @@ export function createApp(options: AppOptions): App {
 		sending ??= setTimeout(sendAll, 30);
 	};
 
-	function openStream(request: IncomingMessage, response: ServerResponse, who: { guest?: Guest; admin?: Admin }, cookie: string, tab: string): void {
+	function openStream(request: IncomingMessage, response: ServerResponse, who: { guest?: Guest; admin?: Admin; guestCookie?: string }, cookie: string, tab: string): void {
 		const id = (stream: Stream) => (stream.admin ? `a${stream.admin.id}` : `g${stream.guest!.id}`);
 		const stream: Stream = { response, ...who, cookie, last: "" };
 		const others = [...streams].filter((other) => id(other) === id(stream));
@@ -174,7 +178,7 @@ export function createApp(options: AppOptions): App {
 			if (tab) jukebox.tabClosed(tab);
 		});
 		request.socket.setKeepAlive(true, 15_000);
-		send(stream, who.admin ? jukebox.adminState() : jukebox.guestStates()(who.guest!));
+		send(stream, who.admin ? jukebox.adminState(store.voter(who.admin, who.guestCookie)) : jukebox.guestStates()(who.guest!));
 	}
 
 	const ticking = setInterval(() => jukebox.tick(), 1000);
@@ -242,7 +246,7 @@ export function createApp(options: AppOptions): App {
 			const token = text((await readBody(request)).token, 200);
 			const admin = path === "/api/claim";
 			if (admin ? badClaims.full(from) : !joins.take(from)) throw new HttpError(429, "Too many tries. Wait a few minutes.");
-			const entered = admin ? store.claimAdmin(token, deviceLabel(request.headers["user-agent"])) : store.join(token, jar[GUEST_COOKIE]);
+			const entered = admin ? store.claimAdmin(token, deviceLabel(request.headers["user-agent"])) : store.join(token, jar[GUEST_COOKIE], store.admin(jar[ADMIN_COOKIE]));
 			if (!entered) {
 				if (!(admin ? badClaims : badJoins).take(from)) throw new HttpError(429, "Too many tries. Wait a few minutes.");
 				throw new HttpError(403, "This link doesn't work");
@@ -260,12 +264,12 @@ export function createApp(options: AppOptions): App {
 				if (path.startsWith("/api/")) throw new HttpError(401, "Not allowed");
 				return bare(response, 403, refusedPage);
 			}
-			return handleAdmin(request, response, url, admin, jar[ADMIN_COOKIE]!, post);
+			return handleAdmin(request, response, url, admin, jar, post);
 		}
 		if (!guest) {
 			if (path === "/" && admin) return redirect(response, "/admin");
-			// The admin page shares the style sheet and the helpers.
-			if (!(admin && (path === "/app/style.css" || path === "/app/shared.js"))) {
+			// The admin page shares the style sheet, the helpers and the search.
+			if (!(admin && ["/app/style.css", "/app/shared.js", "/app/search.js"].includes(path))) {
 				if (path.startsWith("/api/")) throw new HttpError(401, "Scan the QR code to join");
 				return bare(response, 403, refusedPage);
 			}
@@ -285,22 +289,28 @@ export function createApp(options: AppOptions): App {
 			throw new HttpError(404, "Not found");
 		}
 
-		const body = await readBody(request);
-		if (!actions.take(`g${guest.id}`)) throw new HttpError(429, "That was a lot at once. Wait a minute.");
-		if (path === "/api/name") {
-			store.nameGuest(guest.id, cleanName(body.name));
+		if (await takePart(response, path.slice(5), guest, await readBody(request))) return;
+		throw new HttpError(404, "Not found");
+	}
+
+	/** What guests and admin devices do alike, below /api/ and /api/admin/: give a name, vote, add. False: none of these. */
+	async function takePart(response: ServerResponse, action: string, voter: Guest, body: Record<string, unknown>): Promise<boolean> {
+		if (action !== "name" && action !== "vote" && action !== "add") return false;
+		if (!actions.take(`g${voter.id}`)) throw new HttpError(429, "That was a lot at once. Wait a minute.");
+		if (action === "name") {
+			store.nameGuest(voter.id, cleanName(body.name));
 			jukebox.changed();
-			return json(response, 200, {});
-		}
-		if (path === "/api/vote") return answer(response, jukebox.vote(guest, number(body.id), body.on === true));
-		if (path === "/api/add") {
+			json(response, 200, {});
+		} else if (action === "vote") {
+			answer(response, jukebox.vote(voter, number(body.id), body.on === true));
+		} else {
 			const track = await spotify.track(text(body.track, 40)).catch((error: unknown) => {
 				throw new HttpError(503, error instanceof SpotifyError && error.status === 429 ? waitText(error.retryAfter) : "Spotify doesn't answer. Try again.");
 			});
 			if (!track) throw new HttpError(404, "Spotify can't play that song here");
-			return answer(response, jukebox.add(guest, track));
+			answer(response, jukebox.add(voter, track));
 		}
-		throw new HttpError(404, "Not found");
+		return true;
 	}
 
 	async function search(response: ServerResponse, guest: Guest, query: string): Promise<void> {
@@ -321,7 +331,7 @@ export function createApp(options: AppOptions): App {
 		}
 	}
 
-	async function handleAdmin(request: IncomingMessage, response: ServerResponse, url: URL, admin: Admin, cookie: string, post: boolean): Promise<void> {
+	async function handleAdmin(request: IncomingMessage, response: ServerResponse, url: URL, admin: Admin, jar: Record<string, string>, post: boolean): Promise<void> {
 		const path = url.pathname;
 		if (!post) {
 			if (path === "/admin") {
@@ -333,7 +343,8 @@ export function createApp(options: AppOptions): App {
 				response.end(assets["admin.js"]!.body);
 				return;
 			}
-			if (path === "/api/admin/events") return openStream(request, response, { admin }, cookie, text(url.searchParams.get("tab"), 40));
+			if (path === "/api/admin/events") return openStream(request, response, { admin, guestCookie: jar[GUEST_COOKIE] }, jar[ADMIN_COOKIE]!, text(url.searchParams.get("tab"), 40));
+			if (path === "/api/admin/search") return search(response, store.voter(admin, jar[GUEST_COOKIE]), url.searchParams.get("q") ?? "");
 			if (path === "/api/admin/qr") {
 				const code = qrcode(0, "M");
 				code.addData(`${origin}/join#${store.guestCode().token}`);
@@ -355,11 +366,15 @@ export function createApp(options: AppOptions): App {
 		}
 
 		const body = await readBody(request);
+		if (await takePart(response, path.slice("/api/admin/".length), store.voter(admin, jar[GUEST_COOKIE]), body)) return;
 		const tab = text(body.tab, 40);
 		switch (path) {
 			case "/api/admin/login":
 				if (!spotify.clientId) throw new HttpError(409, "The Spotify client ID is missing");
 				return json(response, 200, { url: spotify.authorizeUrl(admin.id) });
+			case "/api/admin/link":
+				if (!links.take(`a${admin.id}`)) throw new HttpError(429, "That was a lot of links. Wait a few minutes.");
+				return json(response, 200, { url: `${origin}/admin/claim#${store.newAdminLink(DEVICE_LINK_TTL)}` });
 			case "/api/admin/token":
 				return json(response, 200, {
 					token: await spotify.accessToken().catch((error: unknown) => {

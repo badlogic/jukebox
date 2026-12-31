@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { ADMIN_LINK_TTL } from "../src/store.ts";
+import { ADMIN_LINK_TTL, DEVICE_LINK_TTL, Store } from "../src/store.ts";
 import { trackId } from "./fake.ts";
 import { start, type Running } from "./start.ts";
 
@@ -35,10 +38,10 @@ async function enter(path: string, token: string, cookie?: string): Promise<stri
 const guest = () => enter("/api/join", app.store.guestCode().token);
 const admin = () => enter("/api/claim", app.store.newAdminLink());
 
-const GUEST_GETS = ["/", "/app/guest.js", "/api/events", "/api/search?q=queen"];
+const GUEST_GETS = ["/", "/app/guest.js", "/app/search.js", "/api/events", "/api/search?q=queen"];
 const GUEST_POSTS = ["/api/vote", "/api/add", "/api/name"];
-const ADMIN_GETS = ["/admin", "/app/admin.js", "/api/admin/events?tab=t", "/api/admin/qr", "/spotify/callback?code=a&state=b"];
-const ADMIN_POSTS = ["login", "token", "pause", "skip", "remove", "new-code", "player", "player/gone", "player/report"].map((name) => `/api/admin/${name}`);
+const ADMIN_GETS = ["/admin", "/app/admin.js", "/api/admin/events?tab=t", "/api/admin/qr", "/api/admin/search?q=queen", "/spotify/callback?code=a&state=b"];
+const ADMIN_POSTS = ["login", "token", "pause", "skip", "remove", "new-code", "player", "player/gone", "player/report", "name", "vote", "add", "link"].map((name) => `/api/admin/${name}`);
 
 test("without a cookie there is nothing but the scan page", async () => {
 	for (const cookie of [undefined, "__Host-guest=wrong; __Host-admin=wrong"]) {
@@ -198,6 +201,88 @@ test("a guest can only name an id that Spotify knows", async () => {
 	for (const track of [trackId(99), "../../me", 7, null]) assert.equal(await status("/api/add", { cookie: visitor, body: { track } }), 404);
 	assert.equal(await status("/api/add", { cookie: visitor, body: { track: "x".repeat(5000) } }), 413);
 	assert.equal(app.jukebox.adminState().queue.length, 1);
+});
+
+async function login(cookie: string): Promise<void> {
+	const { url } = (await (await ask("/api/admin/login", { cookie, body: {} })).json()) as { url: string };
+	await ask((await fetch(url, { redirect: "manual" })).headers.get("location")!.slice(app.origin.length), { cookie });
+}
+
+test("an admin searches, adds without the limit of three, and votes once per device", async () => {
+	const boss = await admin();
+	const phone = await admin();
+	const visitor = await guest();
+	await login(boss);
+	const found = (await (await ask("/api/admin/search?q=queen", { cookie: boss })).json()) as { hits: unknown[] };
+	assert.equal(found.hits.length, 3);
+	await ask("/api/admin/name", { cookie: boss, body: { name: "Mario" } });
+	const add = (cookie: string, index: number, api = "/api/admin") => status(`${api}/add`, { cookie, body: { track: trackId(index) } });
+	for (let i = 0; i < 5; i++) assert.equal(await add(boss, i), 200);
+	for (let i = 5; i < 8; i++) assert.equal(await add(visitor, i, "/api"), 200);
+	assert.equal(await add(visitor, 8, "/api"), 409, "the guests' limit stays");
+	const votes = () => app.jukebox.adminState().queue.find((song) => song.trackId === trackId(0))!.votes;
+	assert.equal(app.jukebox.adminState().queue[0]!.pickedBy, "Mario");
+	await add(boss, 0);
+	assert.equal(votes(), 1, "its own song again is no second vote");
+	await add(phone, 0);
+	assert.equal(votes(), 2);
+	const id = app.jukebox.adminState().queue[0]!.id;
+	await ask("/api/admin/vote", { cookie: phone, body: { id, on: true } });
+	assert.equal(votes(), 2);
+	await ask("/api/admin/vote", { cookie: phone, body: { id, on: false } });
+	assert.equal(votes(), 1);
+	app.store.run("INSERT INTO plays VALUES (?, ?)", trackId(9), clock);
+	assert.equal(await add(boss, 9), 409, "the two hours count for admins too");
+});
+
+test("an admin page makes links for more devices: once, 15 minutes, not too many", async () => {
+	const boss = await admin();
+	const link = async () => {
+		const response = await ask("/api/admin/link", { cookie: boss, body: {} });
+		return response.status === 200 ? new URL(((await response.json()) as { url: string }).url) : response.status;
+	};
+	const url = (await link()) as URL;
+	assert.equal(url.origin + url.pathname, `${app.origin}/admin/claim`);
+	assert.notEqual(await enter("/api/claim", url.hash.slice(1)), "");
+	assert.equal(await enter("/api/claim", url.hash.slice(1)), "", "once");
+	const late = (await link()) as URL;
+	clock += DEVICE_LINK_TTL;
+	assert.equal(await enter("/api/claim", late.hash.slice(1)), "", "too late");
+	for (let i = 0; i < 10; i++) await link();
+	assert.equal(await link(), 429);
+});
+
+test("a device that is both admin and guest is one voter, whichever came first", async () => {
+	const boss = await admin();
+	await login(boss);
+	await ask("/api/admin/add", { cookie: boss, body: { track: trackId(0) } });
+	const after = await enter("/api/join", app.store.guestCode().token, boss);
+	await ask("/api/add", { cookie: `${boss}; ${after}`, body: { track: trackId(0) } });
+	const before = await guest();
+	await ask("/api/add", { cookie: before, body: { track: trackId(0) } });
+	const both = `${await admin()}; ${before}`;
+	await ask("/api/admin/add", { cookie: both, body: { track: trackId(0) } });
+	assert.equal(app.jukebox.adminState().queue[0]!.votes, 2);
+	assert.equal(await status("/admin", { cookie: before }), 403, "and the guest cookie alone still opens nothing");
+	assert.equal(await status("/api/admin/add", { cookie: before, body: { track: trackId(1) } }), 401);
+});
+
+test("a database from before admins could vote keeps its devices", () => {
+	const folder = mkdtempSync(join(tmpdir(), "jukebox-"));
+	const file = join(folder, "old.db");
+	const old = new Store(file);
+	const { cookie } = old.claimAdmin(old.newAdminLink(), "Laptop")!;
+	const code = old.guestCode();
+	old.db.exec("ALTER TABLE admins DROP COLUMN guest_id");
+	old.close();
+	const store = new Store(file);
+	const device = store.admin(cookie)!;
+	assert.equal(device.label, "Laptop");
+	assert.deepEqual(store.guestCode(), code);
+	assert.equal(store.voter(device, undefined).id, store.voter(device, undefined).id);
+	assert.equal(store.guest(`admin ${device.id}`), null);
+	store.close();
+	rmSync(folder, { recursive: true });
 });
 
 test("without a client ID the admin page says so", async () => {
