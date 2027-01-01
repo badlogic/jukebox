@@ -201,7 +201,8 @@ export class Store {
 	}
 
 	/** Revokes one device, or all of them together with links nobody has used yet. */
-	revokeAdmin(id: number | "all"): number {
+	revokeAdmin(id: number | "all" | "links"): number {
+		if (id === "links") return this.run("DELETE FROM admin_links");
 		if (id !== "all") return this.run("DELETE FROM admins WHERE id = ?", id);
 		this.run("DELETE FROM admin_links");
 		return this.run("DELETE FROM admins");

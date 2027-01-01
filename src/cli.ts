@@ -13,10 +13,10 @@ if (command === "admin-link") {
 	const admins = store.admins();
 	for (const admin of admins) console.log(`${admin.id}\t${admin.label}\tadded ${date(admin.created)}\tlast seen ${date(admin.seen)} UTC`);
 	if (admins.length === 0) console.log("No admin device yet.");
-} else if (command === "revoke" && (argument === "all" || /^\d+$/.test(argument))) {
-	console.log(`Revoked: ${store.revokeAdmin(argument === "all" ? "all" : Number(argument))}`);
+} else if (command === "revoke" && (argument === "all" || argument === "links" || /^\d+$/.test(argument))) {
+	console.log(`Revoked: ${store.revokeAdmin(argument === "all" || argument === "links" ? argument : Number(argument))}`);
 } else {
-	console.log("Commands: admin-link, devices, revoke <number from devices | all>");
+	console.log("Commands: admin-link, devices, revoke <number from devices | links | all>");
 	process.exitCode = 1;
 }
 store.close();

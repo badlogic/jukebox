@@ -158,7 +158,7 @@ export function createApp(options: AppOptions): App {
 
 	function send(stream: Stream, state: unknown): void {
 		const data = JSON.stringify(state);
-		if (data === stream.last) return;
+		if (data === stream.last || stream.response.writableEnded) return;
 		stream.last = data;
 		stream.response.write(`data: ${data}\n\n`);
 	}
@@ -207,7 +207,11 @@ export function createApp(options: AppOptions): App {
 		const admins = new Set(store.admins().map((admin) => admin.id));
 		jukebox.adminRevoked((id) => admins.has(id));
 		sendAll();
-		for (const stream of streams) stream.response.write("event: ping\ndata: 1\n\n");
+		for (const { response } of streams) {
+			if (response.writableEnded) continue; // Just closed above; writing to it would take the server down.
+			if (response.writableLength > 1_000_000) response.destroy(); // It stopped reading.
+			else response.write("event: ping\ndata: 1\n\n");
+		}
 	}, 10_000);
 
 	function json(response: ServerResponse, status: number, body: unknown): void {
@@ -265,7 +269,7 @@ export function createApp(options: AppOptions): App {
 		const from = address(request);
 
 		// The typeface is all that everybody gets: the "Scan the QR code to join" page uses it too.
-		const font = !post && path.startsWith("/font/") ? fonts[path.slice(6)] : undefined;
+		const font = !post && path.startsWith("/font/") && Object.hasOwn(fonts, path.slice(6)) ? fonts[path.slice(6)] : undefined;
 		if (font) {
 			response.writeHead(200, { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=2592000" });
 			response.end(font);
@@ -308,7 +312,7 @@ export function createApp(options: AppOptions): App {
 			}
 		}
 
-		const asset = path.startsWith("/app/") ? assets[path.slice(5)] : undefined;
+		const asset = path.startsWith("/app/") && Object.hasOwn(assets, path.slice(5)) ? assets[path.slice(5)] : undefined;
 		if (!post && asset) {
 			response.writeHead(200, { "Content-Type": `${asset.type}; charset=utf-8` });
 			response.end(asset.body);

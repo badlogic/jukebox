@@ -17,7 +17,7 @@ On the server (`./run.sh` alone lists everything):
 ./run.sh set-client-id <id>     # the Spotify app's client ID, then restarts
 ./run.sh admin-link             # a link that makes one device an admin: works once, for 24 hours
 ./run.sh devices                # the admin devices
-./run.sh revoke <number|all>    # take one away, or all of them and every unused link
+./run.sh revoke <number|links|all>  # one device, all unused links, or every device and link
 ./run.sh logs
 ```
 

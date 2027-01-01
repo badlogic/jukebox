@@ -57,7 +57,7 @@ admin-link | devices | revoke) cli "$@" ;;
 restart) swap ;;
 logs) compose logs -f --tail 100 ;;
 *)
-	echo "Usage: $0 deploy | deploy-container | set-client-id <id> | admin-link | devices | revoke <number | all> | restart | logs"
+	echo "Usage: $0 deploy | deploy-container | set-client-id <id> | admin-link | devices | revoke <number | links | all> | restart | logs"
 	exit 1
 	;;
 esac
